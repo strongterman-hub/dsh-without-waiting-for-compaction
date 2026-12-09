@@ -29,7 +29,7 @@ DSH 0.2.2-rc.5 uses user-configured plugin indexes. Add this index in **Plugins 
 https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compaction/main/marketplace.json
 ```
 
-Then open **Context Curator / 上下文管家** and install it. The market entry pins an exact Git commit, so the installed code cannot change silently.
+Then install **DSH Without Waiting for Compaction**. Its composer control, settings, and conversation tab remain branded **Context Curator / 上下文管家**. The market entry pins an exact Git commit, so the installed code cannot change silently.
 
 The plugin requires DSH `0.2.2-rc.5` and Node.js 24 or newer. DSH may ask you to reload or restart the profile after installation. The bundle patch adds one host entry:
 
