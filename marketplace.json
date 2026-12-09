@@ -26,20 +26,20 @@
                  },
     "plugins":  [
                     {
-                        "name":  "dsh-context-curator",
+                        "name":  "dsh-without-waiting-for-compaction",
                         "title":  {
-                                      "en":  "Context Curator",
-                                      "zh":  "上下文管家"
+                                      "en":  "DSH Without Waiting for Compaction",
+                                      "zh":  "DSH 不再等待压缩"
                                   },
                         "description":  {
-                                            "en":  "Proactive context review and offloading for DSH sessions, with composer-level trigger controls and a live occupancy/activity view.",
-                                            "zh":  "为 DSH 会话提供主动上下文审查与卸载，支持在输入框旁调整触发策略，并查看上下文占用与运行活动。"
+                                            "en":  "Context Curator for DSH — proactive context review and offloading for long DeepSeek Harness sessions, with composer-level trigger controls and a live occupancy/activity view.",
+                                            "zh":  "DSH 上下文管家：为长会话提供主动上下文审查与卸载，支持在输入框旁调整触发策略，并查看上下文占用与运行活动。"
                                         },
-                        "icon":  "https://raw.githubusercontent.com/strongterman-hub/dsh-context-curator/0002ce479e208eb4232542382bf63d95a8742274/icon.svg",
+                        "icon":  "https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compaction/1a0ced169eb84c90ab7ad84c1c0b1a99bc4186c7/icon.svg",
                         "author":  "strongterman-hub",
-                        "homepage":  "https://github.com/strongterman-hub/dsh-context-curator",
+                        "homepage":  "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction",
                         "repository":  {
-                                           "url":  "https://github.com/strongterman-hub/dsh-context-curator"
+                                           "url":  "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction"
                                        },
                         "metadata":  {
                                          "category":  "memory",
@@ -47,7 +47,7 @@
                                                           "deepseek-harness",
                                                           "dsh",
                                                           "dsh-plugin",
-                                                          "plugin",
+                                                          "without-waiting-for-compaction",
                                                           "context",
                                                           "offload",
                                                           "context-management",
@@ -63,12 +63,12 @@
                                      },
                         "versions":  [
                                          {
-                                             "version":  "0.1.0",
-                                             "publishTimestamp":  1796785019,
+                                             "version":  "0.1.1",
+                                             "publishTimestamp":  1796785655,
                                              "source":  {
                                                             "type":  "git",
-                                                            "url":  "https://github.com/strongterman-hub/dsh-context-curator.git",
-                                                            "commit":  "0002ce479e208eb4232542382bf63d95a8742274"
+                                                            "url":  "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction.git",
+                                                            "commit":  "1a0ced169eb84c90ab7ad84c1c0b1a99bc4186c7"
                                                         },
                                              "engines":  {
                                                              "dsh":  "0.2.2-rc.5"
