@@ -45,6 +45,8 @@ This historical experiment is shared with the Codex implementation and describes
 | Total foreground input, including cached input | 1,005,784,670 tokens | 431,205,545 tokens |
 | **Final settled model cost for the full run** | **CNY 82.83** | **CNY 71.64** |
 
+![Peak context occupancy across 89 matched tasks. Median occupancy was 48.6% with DSH and 18.5% with DSH + T. Circles mark the eight tasks with native DSH compaction.](docs/terminal-bench-2-1-context-occupancy.png)
+
 Six tasks passed only with T and three passed only without it. The current release uses the revised offload path that leaves no foreground retrieval reference; the archived results above describe the earlier runtime.
 
 ## Scope and safety
