@@ -1,0 +1,80 @@
+{
+    "format":  1,
+    "title":  {
+                  "en":  "Strongterman DSH Plugins",
+                  "zh":  "Strongterman DSH 插件"
+              },
+    "description":  {
+                        "en":  "Plugins for DeepSeek Harness by strongterman-hub.",
+                        "zh":  "由 strongterman-hub 维护的 DeepSeek Harness 插件。"
+                    },
+    "metadata":  {
+                     "categories":  {
+                                        "memory":  {
+                                                       "title":  {
+                                                                     "en":  "Memory",
+                                                                     "zh":  "记忆"
+                                                                 }
+                                                   }
+                                    },
+                     "labels":  {
+
+                                },
+                     "sortKeys":  {
+
+                                  }
+                 },
+    "plugins":  [
+                    {
+                        "name":  "dsh-context-curator",
+                        "title":  {
+                                      "en":  "Context Curator",
+                                      "zh":  "上下文管家"
+                                  },
+                        "description":  {
+                                            "en":  "Proactive context review and offloading for DSH sessions, with composer-level trigger controls and a live occupancy/activity view.",
+                                            "zh":  "为 DSH 会话提供主动上下文审查与卸载，支持在输入框旁调整触发策略，并查看上下文占用与运行活动。"
+                                        },
+                        "icon":  "https://raw.githubusercontent.com/strongterman-hub/dsh-context-curator/0002ce479e208eb4232542382bf63d95a8742274/icon.svg",
+                        "author":  "strongterman-hub",
+                        "homepage":  "https://github.com/strongterman-hub/dsh-context-curator",
+                        "repository":  {
+                                           "url":  "https://github.com/strongterman-hub/dsh-context-curator"
+                                       },
+                        "metadata":  {
+                                         "category":  "memory",
+                                         "keywords":  [
+                                                          "deepseek-harness",
+                                                          "dsh",
+                                                          "dsh-plugin",
+                                                          "plugin",
+                                                          "context",
+                                                          "offload",
+                                                          "context-management",
+                                                          "memory",
+                                                          "ai-agent"
+                                                      ],
+                                         "labels":  [
+
+                                                    ],
+                                         "sortKeys":  {
+
+                                                      }
+                                     },
+                        "versions":  [
+                                         {
+                                             "version":  "0.1.0",
+                                             "publishTimestamp":  1796785019,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/strongterman-hub/dsh-context-curator.git",
+                                                            "commit":  "0002ce479e208eb4232542382bf63d95a8742274"
+                                                        },
+                                             "engines":  {
+                                                             "dsh":  "0.2.2-rc.5"
+                                                         }
+                                         }
+                                     ]
+                    }
+                ]
+}
