@@ -1,12 +1,12 @@
 {
-  "name": "dsh-context-curator",
-  "version": "0.1.0",
-  "description": "Context review and offloading plugin for DeepSeek Harness, with composer-level trigger controls and a live context activity view.",
+  "name": "dsh-without-waiting-for-compaction",
+  "version": "0.1.1",
+  "description": "DSH Without Waiting for Compaction — Context Curator: proactive context review and offloading for DeepSeek Harness, with composer-level trigger controls.",
   "keywords": [
     "deepseek-harness",
     "dsh",
     "dsh-plugin",
-    "plugin",
+    "without-waiting-for-compaction",
     "context",
     "offload",
     "context-management",
@@ -75,10 +75,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/strongterman-hub/dsh-context-curator.git"
+    "url": "git+https://github.com/strongterman-hub/dsh-without-waiting-for-compaction.git"
   },
-  "homepage": "https://github.com/strongterman-hub/dsh-context-curator#readme",
+  "homepage": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction#readme",
   "bugs": {
-    "url": "https://github.com/strongterman-hub/dsh-context-curator/issues"
+    "url": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction/issues"
   }
 }

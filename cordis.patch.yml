@@ -3,7 +3,7 @@
 # dsh.client.
 - insert:
     - id: context-curator
-      name: dsh-context-curator
+      name: dsh-without-waiting-for-compaction
       config:
         enabled: true
         continuousReview: true

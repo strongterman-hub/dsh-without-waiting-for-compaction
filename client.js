@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({id:`dsh-context-curator`,factory:require=>{
+window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:require=>{
   var module={exports:{}};var exports=module.exports;Object.defineProperty(exports,Symbol.toStringTag,{value:`Module`});
   const React = require("react");
   const ReactDOM = require("react-dom");

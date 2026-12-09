@@ -1,8 +1,10 @@
-# Context Curator for DSH — 上下文管家
+# DSH Without Waiting for Compaction — Context Curator / 上下文管家
 
 **Proactively curate context before compaction. 不再等待压缩。**
 
-Context Curator is a DeepSeek Harness (DSH) plugin that reviews a continuing session's working context in the background and removes eligible older exchanges from later model input. The complete conversation stays in the DSH journal and remains searchable through `context_history`; offloading only changes what the foreground model sees.
+The package and repository are named `dsh-without-waiting-for-compaction`, matching the Codex edition. The composer control, settings, and conversation tab remain branded **Context Curator / 上下文管家**.
+
+DSH Without Waiting for Compaction (Context Curator / 上下文管家) is a DeepSeek Harness (DSH) plugin that reviews a continuing session's working context in the background and removes eligible older exchanges from later model input. The complete conversation stays in the DSH journal and remains searchable through `context_history`; offloading only changes what the foreground model sees.
 
 - Trigger reviews at configurable context-capacity watermarks or after enough cumulative context exposure.
 - Adjust trigger policy from the composer, immediately beside the model selector.
@@ -24,7 +26,7 @@ The Codex desktop implementation of the same idea is available at [codex-without
 DSH 0.2.2-rc.5 uses user-configured plugin indexes. Add this index in **Plugins → Discover → Custom plugin indexes**:
 
 ```text
-https://raw.githubusercontent.com/strongterman-hub/dsh-context-curator/main/marketplace.json
+https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compaction/main/marketplace.json
 ```
 
 Then open **Context Curator / 上下文管家** and install it. The market entry pins an exact Git commit, so the installed code cannot change silently.
@@ -34,7 +36,7 @@ The plugin requires DSH `0.2.2-rc.5` and Node.js 24 or newer. DSH may ask you to
 ```yaml
 - insert:
     - id: context-curator
-      name: dsh-context-curator
+      name: dsh-without-waiting-for-compaction
       config:
         enabled: true
         continuousReview: true
