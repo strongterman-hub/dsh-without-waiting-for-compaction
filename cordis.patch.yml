@@ -1,0 +1,13 @@
+# Context Curator: the latest continuous, unified review runtime plus its
+# composer policy control. The client module is discovered from package.json
+# dsh.client.
+- insert:
+    - id: context-curator
+      name: dsh-context-curator
+      config:
+        enabled: true
+        continuousReview: true
+        candidateReview: true
+        unifiedReview: true
+        directOffload: true
+        stageReadyAtIdle: true

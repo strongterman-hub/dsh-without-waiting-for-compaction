@@ -1,0 +1,84 @@
+{
+  "name": "dsh-context-curator",
+  "version": "0.1.0",
+  "description": "Context review and offloading plugin for DeepSeek Harness, with composer-level trigger controls and a live context activity view.",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "plugin",
+    "context",
+    "offload",
+    "context-management",
+    "memory",
+    "ai-agent"
+  ],
+  "icon": "./icon.svg",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": {
+      "default": "./index.mjs"
+    },
+    "./client": {
+      "default": "./client.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.mjs",
+    "agent.mjs",
+    "context.mjs",
+    "review.mjs",
+    "bash-sandbox.mjs",
+    "task-origin.mjs",
+    "foreground-budget.mjs",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24",
+    "dsh": "0.2.2-rc.5"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-compaction": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-tool-fs": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.19.0"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "author": "strongterman-hub",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/strongterman-hub/dsh-context-curator.git"
+  },
+  "homepage": "https://github.com/strongterman-hub/dsh-context-curator#readme",
+  "bugs": {
+    "url": "https://github.com/strongterman-hub/dsh-context-curator/issues"
+  }
+}

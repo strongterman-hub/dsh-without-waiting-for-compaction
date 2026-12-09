@@ -1,0 +1,716 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import z from '@deepseek-ai/schemastery'
+import { createUserMessage, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { runStage } from './agent.mjs'
+import { reviewDirectory } from './task-origin.mjs'
+import { captureContext, OFFLOAD_MARKER, registerHistory, stillVisible } from './context.mjs'
+import {
+  analysisInput, emptyIndex, indexedExperiences, indexingCandidates, ReviewSchedule, triggerPacket, validateAnalysis, validatePlan,
+  validatePlanShape,
+} from './review.mjs'
+import { mountForegroundBudget } from './foreground-budget.mjs'
+
+const defaultExposureThreshold = 7.2
+const defaultCapacityTriggerPercent = 30
+
+/** Plugin configuration. The two trigger fields are editable while the plugin stays mounted. */
+export const Config = z.object({
+  enabled: z.boolean().default(true),
+  continuousReview: z.boolean().default(false),
+  relayReviewSession: z.boolean().default(false),
+  stageReadyAtIdle: z.boolean().default(false),
+  candidateReview: z.boolean().default(false),
+  unifiedReview: z.boolean().default(false),
+  directOffload: z.boolean().default(false),
+  readOnlyBash: z.boolean().default(false),
+  provider: z.string().default('deepseek-official'),
+  model: z.string().default('deepseek-flash'),
+  maxTokens: z.natural().min(1),
+  stateDirectory: z.string(),
+  auditFile: z.string(),
+  foregroundBudgetFile: z.string(),
+  taskOriginFile: z.string(),
+  reviewWorkspace: z.string(),
+  exposureThreshold: z.number().min(0.001).max(1000).default(defaultExposureThreshold).volatile(),
+  capacityTriggerPercent: z.natural().min(1).max(99).default(defaultCapacityTriggerPercent).volatile(),
+})
+
+/** Read a value whether the loader exposes it as a plain field or a volatile reference. */
+function configValue(value) {
+  return value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
+}
+
+/** Resolve the accumulated-exposure trigger, tolerating a missing or malformed volatile value. */
+export function readExposureThreshold(config = {}) {
+  const value = configValue(config.exposureThreshold)
+  return Number.isFinite(value) && value > 0 ? value : defaultExposureThreshold
+}
+
+/** Resolve the first capacity watermark, tolerating a missing or malformed volatile value. */
+export function readCapacityTriggerPercent(config = {}) {
+  const value = configValue(config.capacityTriggerPercent)
+  return Number.isInteger(value) && value >= 1 && value <= 99 ? value : defaultCapacityTriggerPercent
+}
+export const name = 'context-curator'
+export const inject = ['agents', 'compaction', 'fs', 'llm', 'tokenMeter', 'tools', 'workingDirectory',
+  'sessionLogDeepSeek', 'deepseekLlmApiExtensions']
+const continuousSessionPrefix = 'context-curator-continuous-'
+
+const jobSessions = new Map()
+const diagnosticSamples = new Map()
+const diagnosticActivities = []
+const diagnosticUsage = new Map()
+const activityLimit = 500
+const sampleLimit = 320
+const recordSample = (sessionId, sample) => {
+  const samples = diagnosticSamples.get(sessionId) ?? []
+  const previous = samples.at(-1)
+  const entry = { ...sample, time_ms: Date.now() }
+  samples.push(entry)
+  if (samples.length > sampleLimit) samples.splice(0, samples.length - sampleLimit)
+  diagnosticSamples.set(sessionId, samples)
+  if (previous === undefined || previous.tokens !== entry.tokens) {
+    diagnosticActivities.push({ event: 'measurement', session: sessionId, ...entry })
+    if (diagnosticActivities.length > activityLimit) diagnosticActivities.splice(0, diagnosticActivities.length - activityLimit)
+  }
+}
+export function apply(ctx, config = {}) {
+  const enabled = config.enabled !== false
+  const continuous = config.continuousReview === true
+  const route = {
+    provider: config.provider ?? 'deepseek-official', model: config.model ?? 'deepseek-flash', reasoningEffort: 'max',
+    ...(config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens }),
+  }
+  const directory = config.stateDirectory ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'context-curator')
+  const states = new Map()
+  const reviews = new Map()
+  const lifetime = new AbortController()
+  const recordUsage = (sessionId, usage) => {
+    const previous = diagnosticUsage.get(sessionId) ?? {
+      inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0,
+    }
+    diagnosticUsage.set(sessionId, {
+      inputTokens: previous.inputTokens + (Number(usage.inputTokens) || 0),
+      cacheReadTokens: previous.cacheReadTokens + (Number(usage.cacheReadTokens) || 0),
+      cacheWriteTokens: previous.cacheWriteTokens + (Number(usage.cacheWriteTokens) || 0),
+      outputTokens: previous.outputTokens + (Number(usage.outputTokens) || 0),
+      reasoningTokens: previous.reasoningTokens + (Number(usage.reasoningTokens) || 0),
+      totalTokens: previous.totalTokens + (Number(usage.totalTokens) || 0),
+    })
+  }
+  const audit = (event, fields = {}) => {
+    const session = fields.session ?? (fields.job === undefined ? undefined : jobSessions.get(fields.job))
+    const entry = { event, time_ms: Date.now(), ...(session === undefined ? {} : { session }), ...fields }
+    diagnosticActivities.push(entry)
+    if (diagnosticActivities.length > activityLimit) diagnosticActivities.splice(0, diagnosticActivities.length - activityLimit)
+    if (config.auditFile) writeFileSync(config.auditFile, `${JSON.stringify(entry)}\n`, { flag: 'a', mode: 0o600 })
+  }
+  const budget = config.foregroundBudgetFile && mountForegroundBudget(ctx, config.foregroundBudgetFile, audit)
+
+  registerHistory(ctx, agent => {
+    if (!agent) return
+    if (reviews.has(agent.id)) return reviews.get(agent.id)
+    const state = states.get(agent.id)
+    return { ...captureContext(agent.session, state?.goal), index: state?.index ?? emptyIndex() }
+  })
+  if (!enabled) return
+  const sampleCaptureAttempts = new Map()
+  const captureCurrentSample = async sessionId => {
+    if ((diagnosticSamples.get(sessionId)?.length ?? 0) > 0) return
+    const previousAttempt = sampleCaptureAttempts.get(sessionId) ?? 0
+    if (Date.now() - previousAttempt < 5000) return
+    sampleCaptureAttempts.set(sessionId, Date.now())
+    const session = ctx.agents.get(sessionId)?.session ?? ctx.get('sessions')?.get(sessionId)
+    if (!session) return
+    try {
+      const measurement = await measure(ctx, { agent: { session }, step: undefined, goal: undefined }, lifetime.signal)
+      if (measurement === undefined) return
+      recordSample(sessionId, {
+        step: null,
+        tokens: measurement.tokens,
+        window: measurement.window,
+        occupancy: measurement.tokens / measurement.window,
+        native_threshold: measurement.nativeThreshold,
+      })
+    } catch (_error) {
+      // A missing or closing session simply has no fresh measurement to show.
+    }
+  }
+  ctx.inject(['webServer'], scope => {
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: '/api/context-curator/status',
+      handler: async (req, res) => {
+        const connection = ctx.get('connection')
+        const rejection = connection?.requestRejection?.(req)
+        if (rejection !== undefined) {
+          res.statusCode = rejection
+          res.end()
+          return
+        }
+        if (req.method !== 'GET') {
+          res.statusCode = 405
+          res.setHeader('allow', 'GET')
+          res.end()
+          return
+        }
+        const url = new URL(String(req.url), 'http://localhost')
+        const sessionId = url.searchParams.get('sessionId') ?? ''
+        if (sessionId !== '') await captureCurrentSample(sessionId)
+        const samples = sessionId === '' ? [] : (diagnosticSamples.get(sessionId) ?? [])
+        const activities = sessionId === ''
+          ? diagnosticActivities.slice(-120)
+          : diagnosticActivities.filter(item => item.session === sessionId).slice(-120)
+        const usage = sessionId === '' ? undefined : diagnosticUsage.get(sessionId)
+        const estimatedCostNano = usage === undefined
+          ? 0
+          : usage.inputTokens * 2000 + usage.cacheWriteTokens * 2000
+            + usage.cacheReadTokens * 40 + usage.outputTokens * 8000
+        res.statusCode = 200
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.setHeader('cache-control', 'no-store')
+        res.end(JSON.stringify({
+          now: Date.now(),
+          session_id: sessionId,
+          policy: {
+            exposure_threshold: readExposureThreshold(config),
+            capacity_trigger_percent: readCapacityTriggerPercent(config),
+          },
+          samples,
+          activities,
+          usage: usage ?? null,
+          estimated_cost_cny: estimatedCostNano / 1_000_000_000,
+        }))
+      },
+    }), 'context-curator: status route')
+  })
+  if (continuous) {
+    ctx.sessionLogDeepSeek.registerExclusion(({ sessionId }) => sessionId.startsWith(continuousSessionPrefix))
+    if (config.relayReviewSession === true) {
+      ctx.deepseekLlmApiExtensions.register('dsh_context_curator_review_session', {
+        prepare: ({ sessionId }) => sessionId?.startsWith(continuousSessionPrefix) ? { value: sessionId } : undefined,
+      })
+    }
+  }
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  ctx.on('dispose', () => lifetime.abort(new Error('The DSH host is closing')))
+  ctx.on('loader/volatile-update', () => {
+    const exposureThreshold = readExposureThreshold(config)
+    const capacityTriggerPercent = readCapacityTriggerPercent(config)
+    for (const state of states.values()) state.schedule.setPolicy(exposureThreshold, capacityTriggerPercent)
+    audit('policy_updated', { exposure_threshold: exposureThreshold, capacity_trigger_percent: capacityTriggerPercent })
+  })
+
+  if (config.stageReadyAtIdle) {
+    ctx.on('agent/created', async ({ agent, source, signal }) => {
+      if (source === 'resume' && !reviews.has(agent.id)) await stageIdle(stateFor(agent), signal ?? lifetime.signal)
+    })
+    ctx.on('agent/status', ({ agent, status }) => {
+      const state = states.get(agent.id)
+      if (status === 'idle' && state?.agent === agent) void stageIdle(state)
+    })
+  }
+
+  ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next) => {
+    if (reviews.has(agent.id)) return next()
+    const state = stateFor(agent)
+    const latest = messages.filter(message => message.source.kind === 'user').at(-1)
+    state.goal = latest?.id ?? state.goal
+    state.turn = turn
+    const workspace = await ctx.workingDirectory.ensure(agent, signal)
+    state.cwd = reviewDirectory(config.taskOriginFile, workspace)
+    if (state.recovery && !state.active) resumeReview(state)
+    let before = await measure(ctx, state, signal)
+    if (before?.pressureEnabled && before.tokens >= before.nativeThreshold) {
+      const pressure = state.schedule.eligible(before, true)
+      if (pressure.reasons.includes('native_pressure')) {
+        if (!state.active && !state.ready) startReview(state, before, pressure, { pendingMessages: messages })
+        if (state.active) {
+          const started = performance.now()
+          const job = state.active
+          budget?.pause(agent)
+          audit('pressure_wait_start', { session: agent.id, job: job.data.id, cwd: state.cwd })
+          try { await waitForJob(job.done, signal) } finally {
+            audit('pressure_wait_end', { session: agent.id, job: job.data.id, elapsed_ms: performance.now() - started })
+            budget?.resume(agent)
+          }
+        }
+        state.schedule.settlePressure(before.boundary)
+        before = await applyAndMeasure(state, before, signal, undefined, messages)
+        audit('pressure_remeasured', { session: agent.id, tokens: before?.tokens, threshold: before?.nativeThreshold })
+        persist(state)
+      }
+    } else {
+      before = await applyAndMeasure(state, before, signal, undefined, messages)
+    }
+    state.beforeNative = before
+    return next()
+  }, { prepend: true })
+
+  ctx.on('session/event', (session, event) => {
+    const state = states.get(session.id)
+    if (state?.agent.session !== session) return
+    if (event.type === 'step/start') state.step = event.seq
+    if (event.type === 'user/message' && event.data.source.kind === 'user') state.goal = event.data.id
+    if (event.type === 'user/message' && event.data.source.kind === 'compact-checkpoint') {
+      state.nativeReduction = state.beforeNative
+    }
+  })
+
+  ctx.on('llm/stream', async function* (request, next) {
+    const state = states.get(request.sessionId)
+    const observation = state && isAgentLoopRequest(request) ? await measure(ctx, state, request.signal) : undefined
+    let observed = false
+    for await (const chunk of next()) {
+      if (!observed && observation) {
+        observed = true
+        if (state.nativeReduction) {
+          state.schedule.rearmAfterReduction(state.nativeReduction, observation)
+          state.nativeReduction = undefined
+        }
+        let adopted
+        const prepared = state.prepared
+        if (prepared) {
+          const requestIds = new Set(request.messages.map(message => message.id))
+          const applied = prepared.replacements
+            ? prepared.replacements.every(seq => state.agent.session.surface.nodes.includes(seq))
+              && prepared.removedIds.every(id => !requestIds.has(id))
+            : prepared.cues.every(id => requestIds.has(id))
+          if (applied) {
+            if (prepared.before) state.schedule.rearmAfterReduction(prepared.before, observation)
+            audit('adopted', { job: prepared.job, session: state.agent.id, cwd: state.cwd, tokens: observation.tokens,
+              offloaded_spans: (prepared.replacements ?? prepared.cues).length, offloaded_messages: prepared.messages,
+              estimated_net_input_tokens: prepared.estimatedNetInputTokens })
+            adopted = prepared
+          }
+          state.prepared = undefined
+        }
+        const recheck = adopted && recheckQueuedExposure(state, adopted, observation)
+        state.schedule.observe(observation)
+        let trigger = state.schedule.eligible(observation, true)
+        let history
+        if (trigger.occupancy * 100 < trigger.capacityTriggerPercent && trigger.reasons.includes('interaction_exposure')) {
+          history = reviewableHistory(state.agent.session, state.goal)
+          if (!history) trigger = state.schedule.eligible(observation, false)
+        }
+        if (recheck) {
+          audit('queued_exposure_rechecked', { job: adopted.job, ...recheck, exposure: trigger.exposure,
+            threshold: trigger.exposureThreshold, reasons: trigger.reasons })
+        }
+        if (observation.tokens < observation.nativeThreshold && trigger.reasons.length > 0) {
+          if (state.active || state.ready) {
+            const previous = state.pending
+            const compatible = pendingContinues(state, previous)
+            const reasons = [...new Set([...(compatible ? previous.reasons : []), ...trigger.reasons])]
+            const exposure = (compatible ? previous.exposure : undefined)
+              ?? (trigger.reasons.includes('interaction_exposure') ? {
+                job: state.active?.data.id ?? state.ready.job, exposure: trigger.exposure, interactions: trigger.interactions,
+              } : undefined)
+            const queued = { goal: state.goal, cwd: state.cwd, enteredAt: compatible ? previous.enteredAt : Date.now(),
+              reasons, boundary: observation.boundary }
+            state.pending = {
+              ...queued, exposure,
+            }
+            audit('queued', { session: state.agent.id, ...queued })
+          } else {
+            startReview(state, observation, trigger, { groupedSnapshot: history })
+          }
+        } else if (!state.active && !state.ready) {
+          state.pending = undefined
+        }
+        persist(state)
+      }
+      yield chunk
+    }
+  })
+
+  function stateFor(agent) {
+    const existing = states.get(agent.id)
+    if (existing?.agent.session === agent.session) return existing
+    const path = join(directory, `${digest(String(agent.id))}.json`)
+    let saved
+    try { saved = JSON.parse(readFileSync(path, 'utf8')) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    const state = {
+      agent, path, schedule: new ReviewSchedule(saved?.schedule, readExposureThreshold(config), readCapacityTriggerPercent(config)),
+      index: saved?.index ?? emptyIndex(),
+      goal: saved?.goal, ready: saved?.ready, recovery: saved?.recovery, prepared: saved?.prepared, pending: saved?.pending,
+      reviewSession: saved?.reviewSession,
+    }
+    states.set(agent.id, state)
+    return state
+  }
+
+  function persist(state) {
+    const temporary = `${state.path}.tmp`
+    writeFileSync(temporary, JSON.stringify({
+      schedule: state.schedule.snapshot(), index: state.index, goal: state.goal,
+      ready: state.ready, recovery: state.recovery, prepared: state.prepared, pending: state.pending,
+      reviewSession: state.reviewSession,
+    }), { mode: 0o600 })
+    renameSync(temporary, state.path)
+  }
+
+  function recheckQueuedExposure(state, prepared, observation) {
+    const pending = state.pending
+    const queued = pending?.exposure
+    if (queued?.job !== prepared.job || !pendingContinues(state, pending)
+      || !(prepared.estimatedNetInputTokens > 0) || prepared.before?.window !== observation.window) return
+    const occupancy = observation.tokens / observation.window
+    const revised = state.schedule.recheckQueuedExposure(queued, occupancy)
+    pending.exposure = undefined
+    return { enteredAt: pending.enteredAt, occupancy, queued_exposure: queued.exposure,
+      queued_interactions: queued.interactions, revised_queued_exposure: revised }
+  }
+
+  function startReview(state, measurement, trigger, { pendingMessages = [], groupedSnapshot } = {}) {
+    const groupInteractions = config.candidateReview === true
+    const snapshot = (groupInteractions ? groupedSnapshot : undefined)
+      ?? captureContext(state.agent.session, state.goal, groupInteractions)
+    for (const message of pendingMessages) {
+      if (message.source.kind !== 'user') continue
+      const ref = `dialogue:pending:${message.id}`
+      snapshot.dialogue.push({ ref, speaker: 'user', content: message.content })
+      snapshot.records.set(ref, { role: 'user', content: message.content })
+      snapshot.evidence.set(ref, [])
+    }
+    const job = {
+      id: randomUUID(), cwd: state.cwd, goal: state.goal, window: measurement.window,
+      trigger: triggerPacket(measurement, trigger), dialogue: snapshot.dialogue,
+      evidence: [...snapshot.evidence], records: [...snapshot.records], view: [...snapshot.view], groupInteractions,
+    }
+    if (continuous) job.goalRef = snapshot.dialogue.findLast(entry => entry.speaker === 'user')?.ref
+    jobSessions.set(job.id, state.agent.id)
+    state.schedule.admit(trigger)
+    const pendingSince = state.pending?.enteredAt
+    state.pending = undefined
+    state.recovery = job
+    persist(state)
+    audit('admitted', { session: state.agent.id, job: job.id, cwd: job.cwd, trigger: job.trigger, pendingSince })
+    resumeReview(state)
+  }
+
+  function resumeReview(state) {
+    const job = state.recovery
+    const active = { data: job }
+    state.active = active
+    active.done = runReview(state, job).catch(error => {
+      if (lifetime.signal.aborted) return
+      audit('terminal_failure', { job: job.id, name: error.name, message: error.message })
+      state.recovery = undefined
+      persist(state)
+    }).finally(() => { state.active = undefined })
+  }
+
+  async function runReview(state, job) {
+    if (job.repairStage) throw new Error(`Context Curator output correction was interrupted at stage ${job.repairStage}`)
+    const evidence = new Map(job.evidence)
+    const records = new Map(job.records)
+    const view = new Map(job.view)
+    const dialogueRefs = job.groupInteractions
+      ? new Map(job.dialogue.flatMap(({ ref }) => (evidence.get(ref) ?? []).map(source => [source, ref])))
+      : undefined
+    const offloadView = dialogueRefs
+      ? new Map([...view].filter(([, unit]) => unit.sources.some(source => dialogueRefs.has(source))))
+      : view
+    const unified = continuous && config.unifiedReview === true && job.groupInteractions
+    const direct = unified && config.directOffload === true
+    const stage = async (name, packet, validate) => {
+      const id = (continuous && state.reviewSession)
+        || `${continuous ? continuousSessionPrefix : `context-curator-${name}-`}${randomUUID()}`
+      reviews.set(id, { records, view, index: state.index })
+      audit('stage_start', { job: job.id, stage: name, review_session: id, cwd: job.cwd,
+        ...(continuous && { continuous: true }) })
+      try {
+        const result = await runStage(ctx, {
+          id, cwd: job.cwd, workspace: config.reviewWorkspace, route, stage: name, packet, window: job.window,
+          validate, signal: lifetime.signal, readOnlyBash: config.readOnlyBash, groupInteractions: job.groupInteractions,
+          continuous, resume: continuous && Boolean(state.reviewSession),
+          onSessionReady(afterSeq) {
+            if (!state.reviewSession) {
+              state.reviewSession = id
+              persist(state)
+            }
+            audit('stage_session_opened', { job: job.id, stage: name, review_session: id, after_seq: afterSeq })
+          },
+          onRepair() {
+            job.repairStage = name
+            persist(state)
+          },
+          audit: (event, values) => audit(event, { job: job.id, ...values }),
+          onUsage: usage => recordUsage(state.agent.id, usage),
+        })
+        audit('stage_validated', { job: job.id, stage: name })
+        return result
+      } finally { reviews.delete(id) }
+    }
+    if (!job.analysis) {
+      const input = analysisInput(job.dialogue, evidence, state.index, continuous ? job.goalRef : undefined)
+      if (dialogueRefs) input.index_candidates = indexingCandidates(offloadView, dialogueRefs, state.index)
+      if (unified) {
+        input.working_view = [...offloadView.values()].map(unit => ({
+          ref: unit.ref, protected: unit.protected,
+          dialogue_refs: unit.sources.map(source => dialogueRefs.get(source)).filter(Boolean),
+          indexed: unit.sources.every(source => state.index.associations[source]?.length),
+          experience_refs: indexedExperiences(unit.sources, state.index),
+        }))
+      }
+      const result = await stage(unified ? 'review' : 'analysis', {
+        guards: { review_trigger: job.trigger }, ...input,
+      }, (value, reject) => {
+        if (unified && !validatePlanShape(value.offload, reject, 'offload')) return null
+        const analysis = validateAnalysis(unified ? value.analysis : value, evidence, state.index, job.id, job.groupInteractions,
+          unified ? (reason, path) => reject(reason, path === '$' ? 'analysis' : `analysis.${path}`) : reject)
+        return analysis && (unified ? { ...analysis, offload: value.offload } : analysis)
+      })
+      state.index = result.index
+      job.analysis = result.result
+      if (unified) job.offload = result.offload
+      delete job.repairStage
+      persist(state)
+      audit('index_committed', { job: job.id, experiences: Object.keys(state.index.experiences).length,
+        ...(input.index_candidates && { candidate_units: input.index_candidates.total,
+          shown_candidate_units: input.index_candidates.units.length,
+          association_updates: job.analysis.index_updates.associations.filter(row => row.experience_refs.length).length }) })
+    }
+    const protectedSources = new Set(job.analysis.current_goal.evidence_refs.flatMap(ref => evidence.get(ref) ?? []))
+    const current = direct ? undefined : latestUserMessage(state.agent.session)
+    const updates = direct ? undefined : userMessagesSince(state.agent.session, job.goal, current?.id)
+    const latestInstructions = updates?.length && updates.every(message =>
+      message.content.length && message.content.every(block => block.type === 'text'))
+      ? updates.flatMap(message => message.content.map(block => block.text)) : undefined
+    const reviewedGoal = !unified && latestInstructions ? current.id : job.goal
+    const citedExperiences = new Set()
+    for (const instruction of latestInstructions ?? []) {
+      for (const ref of instruction.match(/\b(?:(?:view|source|dialogue):\d+|experience:[a-f0-9]{24})\b/g) ?? []) {
+        if (ref.startsWith('experience:')) citedExperiences.add(ref)
+        for (const source of evidence.get(ref) ?? []) protectedSources.add(source)
+      }
+    }
+    const protectedUnit = unit => unit.protected || unit.sources.some(source => protectedSources.has(source))
+      || (citedExperiences.size > 0 && indexedExperiences(unit.sources, state.index).some(ref => citedExperiences.has(ref)))
+    const workingView = [...offloadView.values()].map(unit => {
+      const experienceRefs = indexedExperiences(unit.sources, state.index)
+      return {
+        ref: unit.ref, sources: unit.sources, protected: protectedUnit(unit),
+        indexed: unit.sources.every(source => state.index.associations[source]?.length),
+        ...(experienceRefs.length ? { experience_refs: experienceRefs } : {}),
+      }
+    })
+    const clearGoal = job.analysis.current_goal.status === 'clear'
+    const hasEligibleUnits = workingView.some(unit => unit.indexed && !unit.protected)
+    const pendingGoal = state.goal === job.goal && job.goalRef === `dialogue:pending:${job.goal}`
+    let units = []
+    if (!direct && unified && !pendingGoal && !continuingMessages(state.agent.session, job.goal, current?.id)) {
+      audit('offload_skipped', { job: job.id, reason: 'instructions_unverified' })
+    } else if (job.groupInteractions && (!clearGoal || !hasEligibleUnits)) {
+      audit('offload_skipped', { job: job.id, reason: clearGoal ? 'no_eligible_units' : 'uncertain_goal' })
+    } else if (direct) {
+      const plan = validatePlan(job.offload, offloadView, state.index,
+        reason => audit('offload_skipped', { job: job.id, reason }), {
+          retain: (ref, reason) => audit('offload_candidate_retained', { job: job.id, ref, reason }),
+          protectedUnit,
+        })
+      units = plan?.units ?? []
+    } else {
+      const checkPlan = (value, reject) => {
+        const candidate = validatePlan(value, offloadView, state.index, reject)
+        if (!candidate) return null
+        if ((candidate.units.length && !clearGoal)
+          || candidate.units.some(protectedUnit)) {
+          reject('current_goal_or_evidence_requires_retention')
+          return null
+        }
+        return candidate
+      }
+      const plan = unified
+        ? checkPlan(job.offload, reason => audit('offload_skipped', { job: job.id, reason }))
+        : await stage('offload', {
+          analysis: continuous ? { current_goal: job.analysis.current_goal } : job.analysis,
+          working_view: workingView,
+          ...(latestInstructions && { instructions_since_analysis: latestInstructions }),
+        }, checkPlan)
+      units = plan?.units ?? []
+    }
+    state.ready = { job: job.id, goal: reviewedGoal, units, ...(direct && { direct: true }) }
+    state.recovery = undefined
+    persist(state)
+    audit('review_completed', { job: job.id, targets: units.map(unit => unit.ref),
+      ...(!unified && latestInstructions && { updated_instructions: updates.length }) })
+    if (config.stageReadyAtIdle) await stageIdle(state)
+  }
+
+  async function stageIdle(state, resumeSignal) {
+    if (!state.ready || state.idleStaging || state.agent.status !== 'idle' || lifetime.signal.aborted) return
+    state.idleStaging = true
+    try {
+      const stage = async signal => {
+        signal.throwIfAborted()
+        const current = latestUserMessage(state.agent.session)
+        if (!current) return
+        state.goal = current.id
+        const before = await measure(ctx, state, signal)
+        if (!signal.aborted) await applyAndMeasure(state, before, signal, 'idle')
+      }
+      // The SDK already holds its maintenance phase while it publishes a restored agent.
+      if (resumeSignal) await stage(resumeSignal)
+      else await state.agent.runMaintenance(stage)
+    } catch (error) {
+      if (!lifetime.signal.aborted) ctx.logger.warn(`Context Curator idle offload could not be prepared: ${error.message}`)
+    } finally {
+      state.idleStaging = false
+    }
+  }
+
+  async function applyAndMeasure(state, before, signal, boundary, messages) {
+    const prepared = applyReady(state, before, boundary, messages)
+    const after = await measure(ctx, state, signal)
+    if (prepared && before && after && before.window === after.window
+        && before.reserved === after.reserved && before.nativeThreshold === after.nativeThreshold) {
+      prepared.estimatedNetInputTokens = before.tokens - after.tokens
+      if (boundary === 'idle') persist(state)
+    }
+    return after
+  }
+
+  function applyReady(state, before, boundary, incoming) {
+    const ready = state.ready
+    if (!ready) return
+    state.ready = undefined
+    const session = state.agent.session
+    const replacements = []
+    const removedIds = []
+    const messages = new Set()
+    const updates = ready.direct ? [] : continuingMessages(session, ready.goal, state.goal, incoming)
+    const retained = { instructions_unverified: 0, source_unavailable: 0 }
+    if (updates) {
+      for (const unit of ready.units) {
+        const spans = unit.spans ?? [unit.seqs]
+        if (!spans.every(seqs => stillVisible(session, seqs))
+          || !unit.sources.every(source => indexedExperiences([source], state.index).length)) {
+          retained.source_unavailable += 1
+          continue
+        }
+        for (const seqs of spans) {
+          for (const seq of seqs) {
+            const message = session.deriveEventMessage(session.eventAt(seq))
+            if (message) removedIds.push(message.id)
+          }
+          // The DeepSeek adapter omits empty user messages. The SDK keeps this node for journal replay.
+          const message = createUserMessage({ source: { kind: OFFLOAD_MARKER }, content: [] })
+          const replacement = session.append('user/message', message, {
+            surfaceOp: { op: 'replace', startSeq: seqs[0], endSeq: seqs.at(-1) }, sourceEventSeqs: seqs,
+          })
+          replacements.push(replacement.seq)
+        }
+        for (const seq of unit.seqs) {
+          const event = session.eventAt(seq)
+          if (event?.type === 'assistant/message' || event?.type === 'user/message') messages.add(seq)
+        }
+      }
+    } else {
+      retained.instructions_unverified = ready.units.length
+    }
+    const prepared = replacements.length ? { job: ready.job, before, replacements, removedIds, messages: messages.size } : undefined
+    if (prepared) state.prepared = prepared
+    audit('view_checked', { job: ready.job, requested: ready.units.length, staged: replacements.length, boundary,
+      ...(updates?.length && { continued: updates.length }), retained })
+    persist(state)
+    return prepared
+  }
+}
+
+const digest = value => createHash('sha256').update(value).digest('hex')
+
+function reviewableHistory(session, goal) {
+  if (!goal || !session.surface.nodes.some(seq => {
+    const event = session.eventAt(seq)
+    return event?.type === 'user/message' && event.data.source.kind === 'user' && event.data.id !== goal
+  })) return
+  const snapshot = captureContext(session, goal, true)
+  const dialogueSources = new Set(snapshot.dialogue.flatMap(({ ref }) => snapshot.evidence.get(ref) ?? []))
+  if ([...snapshot.view.values()].some(unit => !unit.protected && unit.sources.some(ref => dialogueSources.has(ref)))) {
+    return snapshot
+  }
+}
+
+function pendingContinues(state, pending) {
+  return pending && pending.cwd === state.cwd
+    && continuingMessages(state.agent.session, pending.goal, state.goal) !== undefined
+}
+
+function latestUserMessage(session) {
+  return session.snapshotEvents().findLast(event =>
+    event.type === 'user/message' && event.data.source.kind === 'user')?.data
+}
+
+function userMessagesSince(session, anchor, current, incoming = []) {
+  if (!anchor || !current) return
+  if (anchor === current) return []
+  const messages = new Map()
+  for (const event of session.snapshotEvents()) {
+    if (event.type === 'user/message' && event.data.source.kind === 'user') messages.set(event.data.id, event.data)
+  }
+  for (const message of incoming) {
+    if (message.source.kind === 'user') messages.set(message.id, message)
+  }
+  const ids = [...messages.keys()]
+  const start = ids.indexOf(anchor)
+  const end = ids.indexOf(current)
+  if (start >= 0 && end > start) return ids.slice(start + 1, end + 1).map(id => messages.get(id))
+}
+
+function continuingMessages(session, anchor, current, incoming) {
+  const updates = userMessagesSince(session, anchor, current, incoming)
+  if (updates?.every(isPlainContinuation)) return updates
+}
+
+function isPlainContinuation(message) {
+  // An exact continuation adds no constraint or reference that the previous review could have missed.
+  return message.content.length === 1 && message.content[0].type === 'text'
+    && /^(?:(?:please\s+)?continue|go on|请?继续)[.!。！]?$/iu.test(message.content[0].text.trim())
+}
+
+async function measure(ctx, state, signal) {
+  const session = state.agent.session
+  const header = session.requestHeader()
+  if (!header) return
+  try {
+    const { provider, model, maxTokens } = header.config
+    const info = await ctx.llm.resolveModelInfo(provider, model, signal)
+    const window = info.context?.contextWindow
+    if (!Number.isSafeInteger(window) || window <= 0) return
+    const config = ctx.compaction.config
+    const specific = config.modelPolicies.find(policy => policy.provider === provider && policy.model === model)
+    const reserved = maxTokens ?? info.defaultMaxTokens ?? 0
+    const nativeThreshold = Math.floor(Math.min(window * (specific?.thresholdRatio ?? config.thresholdRatio),
+      window - reserved - (specific?.headroomTokens ?? config.headroomTokens)))
+    const { totalTokens: tokens } = ctx.tokenMeter.measure(session, header)
+    if (nativeThreshold <= 0 || !Number.isSafeInteger(tokens) || tokens < 0) return
+    const boundary = digest(JSON.stringify([state.goal, session.surface.nodes, header.config]))
+    recordSample(state.agent.id, {
+      step: state.step ?? null, tokens, window, occupancy: tokens / window, native_threshold: nativeThreshold,
+    })
+    return { step: state.step, window, tokens, nativeThreshold, reserved, boundary, pressureEnabled: config.auto }
+  } catch (error) {
+    signal?.throwIfAborted()
+    ctx.logger.warn(`Context Curator native measurement unavailable: ${error.message}`)
+  }
+}
+
+async function waitForJob(job, signal) {
+  signal.throwIfAborted()
+  let onAbort
+  try {
+    await Promise.race([job, new Promise((_, reject) => {
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })])
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort)
+  }
+}

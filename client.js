@@ -1,0 +1,841 @@
+window.__ModuleLoader__.load({id:`dsh-context-curator`,factory:require=>{
+  var module={exports:{}};var exports=module.exports;Object.defineProperty(exports,Symbol.toStringTag,{value:`Module`});
+  const React = require("react");
+  const ReactDOM = require("react-dom");
+
+  const ENTRY_ID = "context-curator";
+  const NS = "contextCurator";
+  const DEFAULT_EXPOSURE = 7.2;
+  const DEFAULT_CAPACITY = 30;
+  const EXPOSURE_STOPS = [4.8, 7.2, 9.6];
+  const CAPACITY_STOPS = [20, 30, 50];
+
+  const en = {
+    title: "Context Curator policy",
+    subtitle: "Adjust how often Context Curator triggers context review and offload.",
+    triggerAria: "Open Context Curator policy",
+    exposureLabel: "Interaction accumulation trigger",
+    exposureHelp: "Adds each request's context occupancy. A review starts when the total reaches this value. The default 7.2 is about 24 requests at 30% occupancy.",
+    capacityLabel: "Capacity trigger",
+    capacityHelp: "A review starts when context occupancy first reaches this percentage. Later watermarks rise by 10 percentage points.",
+    close: "Close",
+    saveFailed: "The host did not accept these values. Try again.",
+    invalidExposure: "Enter a positive number.",
+    invalidCapacity: "Enter a whole number from 1 to 99.",
+    readOnly: "These settings are read-only.",
+    viewLabel: "Context Curator",
+    viewSubtitle: "Context review and offload activity.",
+    chartTitle: "Context occupancy trend",
+    chartEmpty: "No context measurements yet.",
+    chartLatest: "Latest",
+    chartPeak: "Peak",
+    chartFilter: "Recent",
+    chartAll: "All",
+    logsTitle: "Curator activity",
+    estimatedCost: "Estimated cost",
+    logsEmpty: "No trigger or offload activity yet.",
+    logsError: "Unable to load Curator activity.",
+    loading: "Loading…",
+    eventAdmitted: "Review triggered",
+    eventStageStart: "Stage started",
+    eventStageValidated: "Stage validated",
+    eventReviewCompleted: "Review completed",
+    eventAdopted: "Offload applied",
+    eventOffloadSkipped: "Offload skipped",
+    eventQueued: "Queued",
+    eventPressureWaitStart: "Waiting at context pressure",
+    eventPressureWaitEnd: "Pressure wait finished",
+    eventTerminalFailure: "Review failed",
+    eventIndexCommitted: "Experience index committed",
+    eventViewChecked: "View checked",
+    eventCandidateRetained: "Candidate retained",
+    eventExposureRechecked: "Exposure rechecked",
+    eventPolicyUpdated: "Policy updated",
+    eventMeasurement: "Context measured",
+    eventSessionOpened: "Review session opened",
+    eventOutputNormalized: "Output normalized",
+  };
+  const zh = {
+    title: "上下文管家策略",
+    subtitle: "调整上下文管家触发上下文审查和卸载的频率。",
+    triggerAria: "打开上下文管家策略",
+    exposureLabel: "交互积累触发点",
+    exposureHelp: "按每次请求的上下文占用累加计算，达到该值时触发一次上下文审查。默认 7.2，约等于在 30% 占用下经过 24 次请求。",
+    capacityLabel: "容量触发点",
+    capacityHelp: "当前上下文占用首次达到该百分比时触发审查；后续水位按 10 个百分点递增。",
+    close: "关闭",
+    saveFailed: "宿主未接受这些设置，请重试。",
+    invalidExposure: "请输入大于 0 的数字。",
+    invalidCapacity: "请输入 1–99 的整数。",
+    readOnly: "当前设置为只读。",
+    viewLabel: "上下文管家",
+    viewSubtitle: "上下文审查与卸载活动。",
+    chartTitle: "上下文占用趋势",
+    chartEmpty: "还没有上下文占用数据。",
+    chartLatest: "当前",
+    chartPeak: "峰值",
+    chartFilter: "最近",
+    chartAll: "全部",
+    logsTitle: "管家日志活动",
+    estimatedCost: "累计花费（估算）",
+    logsEmpty: "暂无触发或卸载记录。",
+    logsError: "无法读取管家日志活动。",
+    loading: "加载中…",
+    eventAdmitted: "触发审查",
+    eventStageStart: "开始审查阶段",
+    eventStageValidated: "审查阶段校验通过",
+    eventReviewCompleted: "审查完成",
+    eventAdopted: "已应用卸载",
+    eventOffloadSkipped: "跳过卸载",
+    eventQueued: "已排队",
+    eventPressureWaitStart: "上下文压力，等待审查",
+    eventPressureWaitEnd: "压力等待结束",
+    eventTerminalFailure: "审查失败",
+    eventIndexCommitted: "经历索引已提交",
+    eventViewChecked: "检查上下文视图",
+    eventCandidateRetained: "保留候选",
+    eventExposureRechecked: "重新计算积累值",
+    eventPolicyUpdated: "策略已更新",
+    eventMeasurement: "测量上下文占用",
+    eventSessionOpened: "审查会话已打开",
+    eventOutputNormalized: "输出已归一化",
+  };
+
+  const styles = `
+    .dsh-context-curator-policy-trigger {
+      display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px;
+      border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.28));
+      border-radius: 999px; background: var(--dsw-specific-selector, rgba(127,127,127,.08));
+      color: var(--dsw-alias-label-primary, currentColor); font: inherit; font-size: 12px;
+      line-height: 1; cursor: pointer; white-space: nowrap; min-width: 0;
+    }
+    .dsh-context-curator-policy-trigger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.14)); }
+    .dsh-context-curator-policy-trigger:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4f46e5)); outline-offset: 2px; }
+    .dsh-context-curator-policy-trigger:disabled { cursor: default; opacity: .55; }
+    .dsh-context-curator-policy-badge {
+      display: grid; place-items: center; width: 16px; height: 16px; flex: none;
+      border-radius: 999px; background: #5b5bd6; color: #fff; font-size: 10px; font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .dsh-context-curator-policy-label { max-width: 108px; overflow: hidden; text-overflow: ellipsis; }
+    .dsh-context-curator-policy-panel {
+      box-sizing: border-box; padding: 14px; border-radius: 14px;
+      border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.28));
+      background: var(--dsw-alias-bg-module-platform, #fff); color: var(--dsw-alias-label-primary, #1f2328);
+      box-shadow: 0 12px 38px rgba(0,0,0,.2); font-size: 13px; line-height: 1.45;
+    }
+    .dsh-context-curator-policy-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 13px; }
+    .dsh-context-curator-policy-head-copy { min-width: 0; flex: 1; }
+    .dsh-context-curator-policy-title { margin: 0; font-size: 14px; font-weight: 600; }
+    .dsh-context-curator-policy-subtitle { margin: 3px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
+    .dsh-context-curator-policy-close {
+      flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px;
+      background: transparent; color: inherit; cursor: pointer; font-size: 16px; line-height: 1;
+    }
+    .dsh-context-curator-policy-close:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.14)); }
+    .dsh-context-curator-policy-field { margin-top: 15px; }
+    .dsh-context-curator-policy-label-row { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; }
+    .dsh-context-curator-policy-field-label { font-size: 12px; font-weight: 600; }
+    .dsh-context-curator-policy-help {
+      width: 18px; height: 18px; padding: 0; border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.36));
+      border-radius: 50%; background: transparent; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8));
+      font: inherit; font-size: 11px; line-height: 1; cursor: pointer; display: grid; place-items: center;
+    }
+    .dsh-context-curator-policy-help:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12)); color: var(--dsw-alias-label-primary, inherit); }
+    .dsh-context-curator-policy-help:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #5b5bd6)); outline-offset: 1px; }
+    .dsh-context-curator-policy-help-text {
+      margin: 0 0 8px; padding: 7px 9px; border-radius: 7px; line-height: 1.45;
+      background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.1));
+      color: var(--dsw-alias-label-secondary, rgba(80,80,80,.82)); font-size: 11px;
+    }
+    .dsh-context-curator-policy-control-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .dsh-context-curator-policy-slider {
+      position: relative; flex: 1; min-width: 0; height: 32px; margin: 0 9px;
+      cursor: grab; touch-action: none; outline: none;
+    }
+    .dsh-context-curator-policy-slider:active { cursor: grabbing; }
+    .dsh-context-curator-policy-slider:focus-visible {
+      border-radius: 8px;
+      outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #5b5bd6));
+      outline-offset: 3px;
+    }
+    .dsh-context-curator-policy-track,
+    .dsh-context-curator-policy-fill {
+      position: absolute; left: 0; top: 13px; height: 6px; border-radius: 999px; pointer-events: none;
+    }
+    .dsh-context-curator-policy-track { right: 0; background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.2)); }
+    .dsh-context-curator-policy-fill { background: var(--dsw-alias-label-primary, currentColor); }
+    .dsh-context-curator-policy-thumb {
+      position: absolute; top: 7px; width: 18px; height: 18px; border-radius: 50%;
+      background: var(--dsw-alias-label-primary, currentColor); transform: translateX(-50%);
+      box-shadow: 0 2px 7px rgba(0,0,0,.35); pointer-events: none;
+    }
+    .dsh-context-curator-policy-stop {
+      position: absolute; top: 13px; width: 6px; height: 6px; border-radius: 50%;
+      transform: translateX(-50%); pointer-events: none; opacity: .62;
+      background: var(--dsw-alias-label-secondary, rgba(80,80,80,.55));
+    }
+    .dsh-context-curator-policy-stop.is-active { opacity: 1; background: var(--dsw-alias-bg-module-platform, #fff); }
+    .dsh-context-curator-policy-value-wrap { flex: none; display: flex; align-items: center; gap: 4px; }
+    .dsh-context-curator-policy-input {
+      box-sizing: border-box; width: 68px; height: 30px; padding: 0 8px;
+      border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.32));
+      border-radius: 8px; background: var(--dsw-alias-bg-module-platform, transparent); color: inherit;
+      font: inherit; font-size: 13px; text-align: right;
+    }
+    .dsh-context-curator-policy-input:focus { outline: 2px solid var(--dsw-alias-state-business-primary, #5b5bd6); outline-offset: -1px; }
+    .dsh-context-curator-policy-input:disabled { opacity: .55; }
+    .dsh-context-curator-policy-unit { color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
+    .dsh-context-curator-policy-error { margin: 10px 0 0; color: var(--dsw-alias-state-error-primary, #c62828); font-size: 12px; }
+    .dsh-context-curator-policy-note { margin: 10px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
+    .dsh-context-curator-view {
+      box-sizing: border-box; height: 100%; overflow: auto; padding: 20px 22px 28px;
+      color: var(--dsw-alias-label-primary, #1f2328);
+    }
+    .dsh-context-curator-view-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+    .dsh-context-curator-view-title { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: .01em; }
+    .dsh-context-curator-view-subtitle { margin: 4px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
+    .dsh-context-curator-card {
+      margin-top: 16px; padding: 15px; border-radius: 12px;
+      border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.24));
+      background: var(--dsw-alias-bg-module-platform, rgba(127,127,127,.03));
+      box-sizing: border-box;
+    }
+    .dsh-context-curator-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .dsh-context-curator-section-title { margin: 0; font-size: 13px; font-weight: 600; }
+    .dsh-context-curator-chart-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 24px; line-height: 1.2; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 11px; }
+    .dsh-context-curator-chart-meta > span { display: inline-flex; align-items: center; height: 24px; white-space: nowrap; }
+    .dsh-context-curator-chart-meta strong { color: var(--dsw-alias-label-primary, inherit); font-weight: 600; }
+    .dsh-context-curator-chart { display: block; width: 100%; height: 220px; overflow: visible; }
+    .dsh-context-curator-chart-grid { stroke: var(--dsw-alias-border-l1, rgba(127,127,127,.25)); stroke-width: 1; }
+    .dsh-context-curator-chart-axis { fill: var(--dsw-alias-label-caption, rgba(80,80,80,.65)); font-size: 10px; font-variant-numeric: tabular-nums; }
+    .dsh-context-curator-chart-area { fill: rgba(91,91,214,.16); }
+    .dsh-context-curator-chart-line { fill: none; stroke: var(--dsw-alias-state-business-primary, #5b5bd6); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    .dsh-context-curator-chart-dot { fill: var(--dsw-alias-state-business-primary, #5b5bd6); }
+    .dsh-context-curator-empty { padding: 28px 8px; text-align: center; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
+    .dsh-context-curator-error { color: var(--dsw-alias-state-error-primary, #c62828); }
+    .dsh-context-curator-log-list { max-height: 330px; overflow: auto; padding-right: 4px; }
+    .dsh-context-curator-log-row {
+      display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 12px;
+      padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.16));
+    }
+    .dsh-context-curator-log-row:first-child { border-top: 0; padding-top: 0; }
+    .dsh-context-curator-log-time { color: var(--dsw-alias-label-caption, rgba(80,80,80,.65)); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .dsh-context-curator-log-event { font-size: 12px; font-weight: 600; }
+    .dsh-context-curator-log-detail { margin-top: 2px; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+    .dsh-context-curator-log-raw { margin-top: 2px; color: var(--dsw-alias-label-caption, rgba(80,80,80,.6)); font-size: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }    .dsh-context-curator-chart-filter { display: flex; align-items: center; height: 24px; line-height: 1; gap: 5px; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 11px; }
+    .dsh-context-curator-chart-filter select {
+      box-sizing: border-box; height: 24px; margin: 0; padding: 0 20px 0 6px; border-radius: 6px; vertical-align: middle;
+      border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.3));
+      background: var(--dsw-alias-bg-module-platform, transparent); color: var(--dsw-alias-label-primary, inherit);
+      font: inherit; font-size: 11px; cursor: pointer;
+    }
+    .dsh-context-curator-chart-filter select:focus { outline: 2px solid var(--dsw-alias-state-business-primary, #5b5bd6); outline-offset: -1px; }  `;
+  function installStyles() {
+    if (document.querySelector("style[data-dsh-context-curator-policy]") !== null) return;
+    const style = document.createElement("style");
+    style.dataset.dshContextCuratorPolicy = "";
+    style.textContent = styles;
+    document.head.appendChild(style);
+  }
+
+  function valueOf(snapshot) {
+    const value = snapshot.value ?? {};
+    const exposure = Number(value.exposureThreshold);
+    const capacity = Number(value.capacityTriggerPercent);
+    return {
+      exposure: Number.isFinite(exposure) && exposure > 0 ? exposure : DEFAULT_EXPOSURE,
+      capacity: Number.isInteger(capacity) && capacity >= 1 && capacity <= 99 ? capacity : DEFAULT_CAPACITY,
+    };
+  }
+
+  function stopIndex(value, stops) {
+    return stops.findIndex(stop => Math.abs(stop - value) < 1e-9);
+  }
+
+  function stopPosition(value, stops) {
+    if (!Number.isFinite(value)) return 0;
+    if (value <= stops[0]) return 0;
+    if (value >= stops[stops.length - 1]) return 100;
+    for (let index = 0; index < stops.length - 1; index += 1) {
+      if (value <= stops[index + 1]) {
+        const fraction = (value - stops[index]) / (stops[index + 1] - stops[index]);
+        return ((index + fraction) / (stops.length - 1)) * 100;
+      }
+    }
+    return 100;
+  }
+
+  function StopSlider({ label, stops, value, disabled, onChange, unit }) {
+    const sliderRef = React.useRef(null);
+    const draggingRef = React.useRef(false);
+    const lastIndexRef = React.useRef(0);
+    const active = stopIndex(value, stops);
+    const position = stopPosition(value, stops);
+    const nearest = (candidate) => {
+      let index = 0;
+      let distance = Infinity;
+      stops.forEach((stop, position) => {
+        const current = Math.abs(stop - candidate);
+        if (current < distance) { distance = current; index = position; }
+      });
+      return index;
+    };
+    const selectAt = (event, commit) => {
+      const element = sliderRef.current;
+      if (!element) return;
+      const rect = element.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+      const index = Math.round(ratio * (stops.length - 1));
+      if (index !== lastIndexRef.current || commit) {
+        lastIndexRef.current = index;
+        onChange(stops[index], commit);
+      }
+    };
+    const finish = (event) => {
+      if (!draggingRef.current) return;
+      draggingRef.current = false;
+      const index = lastIndexRef.current;
+      if (index >= 0) onChange(stops[index], true);
+      try { event.currentTarget.releasePointerCapture(event.pointerId); } catch (_error) {}
+    };
+    return React.createElement("div", {
+      ref: sliderRef,
+      className: "dsh-context-curator-policy-slider",
+      role: "slider",
+      tabIndex: disabled ? -1 : 0,
+      "aria-label": label,
+      "aria-orientation": "horizontal",
+      "aria-valuemin": 0,
+      "aria-valuemax": stops.length - 1,
+      "aria-valuenow": active >= 0 ? active : nearest(value),
+      "aria-valuetext": `${value}${unit ?? ""}`,
+      "aria-disabled": disabled,
+      onPointerDown: event => {
+        if (disabled) return;
+        event.preventDefault();
+        event.currentTarget.focus();
+        try { event.currentTarget.setPointerCapture(event.pointerId); } catch (_error) {}
+        draggingRef.current = true;
+        lastIndexRef.current = nearest(value);
+        selectAt(event, false);
+      },
+      onPointerMove: event => {
+        if (draggingRef.current) selectAt(event, false);
+      },
+      onPointerUp: finish,
+      onPointerCancel: finish,
+      onKeyDown: event => {
+        if (disabled) return;
+        let index = active >= 0 ? active : nearest(value);
+        if (event.key === "ArrowLeft" || event.key === "ArrowDown") index = Math.max(0, index - 1);
+        else if (event.key === "ArrowRight" || event.key === "ArrowUp") index = Math.min(stops.length - 1, index + 1);
+        else if (event.key === "Home") index = 0;
+        else if (event.key === "End") index = stops.length - 1;
+        else return;
+        event.preventDefault();
+        lastIndexRef.current = index;
+        onChange(stops[index], true);
+      },
+    },
+      React.createElement("div", { className: "dsh-context-curator-policy-track" }),
+      React.createElement("div", { className: "dsh-context-curator-policy-fill", style: { width: `${position}%` } }),
+      React.createElement("div", { className: "dsh-context-curator-policy-thumb", style: { left: `${position}%` } }),
+      stops.map((stop, index) => React.createElement("span", {
+        key: stop,
+        className: `dsh-context-curator-policy-stop${active === index ? " is-active" : ""}`,
+        style: { left: `${(index / (stops.length - 1)) * 100}%` },
+      })));
+  }
+
+  function PolicyControl(props) {
+    const { policyForm, locked, t } = props;
+    const subscribe = React.useCallback(listener => policyForm.subscribe(listener), [policyForm]);
+    const getSnapshot = React.useCallback(() => policyForm.getSnapshot(), [policyForm]);
+    const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    const savedValues = valueOf(snapshot);
+    const [open, setOpen] = React.useState(false);
+    const [draft, setDraft] = React.useState({ exposure: String(savedValues.exposure), capacity: String(savedValues.capacity) });
+    const [dirty, setDirty] = React.useState(false);
+    const [error, setError] = React.useState("");
+    const [help, setHelp] = React.useState("");
+    const [position, setPosition] = React.useState(undefined);
+    const draftRef = React.useRef(draft);
+    const triggerRef = React.useRef(null);
+    const panelRef = React.useRef(null);
+
+    React.useEffect(() => { draftRef.current = draft }, [draft]);
+
+    const measure = React.useCallback(() => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return undefined;
+      const width = Math.max(300, Math.min(390, window.innerWidth - 24));
+      const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
+      const openUp = rect.top > 340;
+      return openUp
+        ? { left, width, bottom: Math.max(12, window.innerHeight - rect.top + 8) }
+        : { left, width, top: Math.min(window.innerHeight - 120, rect.bottom + 8) };
+    }, []);
+
+    const saveValues = React.useCallback(async candidate => {
+      if (!snapshot.writable) return;
+      const exposure = Number(String(candidate.exposure).trim());
+      const capacity = Number(String(candidate.capacity).trim());
+      if (!Number.isFinite(exposure) || exposure <= 0) {
+        setError(t("invalidExposure"));
+        setDirty(false);
+        return;
+      }
+      if (!Number.isInteger(capacity) || capacity < 1 || capacity > 99) {
+        setError(t("invalidCapacity"));
+        setDirty(false);
+        return;
+      }
+      setError("");
+      try {
+        const accepted = await policyForm.mutate([
+          { op: "set", path: ["exposureThreshold"], value: exposure },
+          { op: "set", path: ["capacityTriggerPercent"], value: capacity },
+        ]);
+        if (!accepted) setError(t("saveFailed"));
+      } catch (_failure) {
+        setError(t("saveFailed"));
+      }
+    }, [policyForm, snapshot.writable, t]);
+
+    const close = React.useCallback((returnFocus = false) => {
+      if (dirty) void saveValues(draftRef.current);
+      setDirty(false);
+      setOpen(false);
+      setHelp("");
+      setError("");
+      if (returnFocus) requestAnimationFrame(() => triggerRef.current?.focus());
+    }, [dirty, saveValues]);
+
+    const openPanel = React.useCallback(() => {
+      if (locked || snapshot.status !== "ready") return;
+      const next = { exposure: String(savedValues.exposure), capacity: String(savedValues.capacity) };
+      draftRef.current = next;
+      setDraft(next);
+      setDirty(false);
+      setError("");
+      setHelp("");
+      setPosition(measure());
+      setOpen(true);
+    }, [locked, measure, savedValues.capacity, savedValues.exposure, snapshot.status]);
+
+    React.useEffect(() => {
+      if (!open) return;
+      const onPointerDown = event => {
+        if (triggerRef.current?.contains(event.target) || panelRef.current?.contains(event.target)) return;
+        close(false);
+      };
+      const onKeyDown = event => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          close(true);
+        }
+      };
+      const onPosition = () => setPosition(measure());
+      window.addEventListener("pointerdown", onPointerDown, true);
+      window.addEventListener("keydown", onKeyDown, true);
+      window.addEventListener("resize", onPosition);
+      window.addEventListener("scroll", onPosition, true);
+      return () => {
+        window.removeEventListener("pointerdown", onPointerDown, true);
+        window.removeEventListener("keydown", onKeyDown, true);
+        window.removeEventListener("resize", onPosition);
+        window.removeEventListener("scroll", onPosition, true);
+      };
+    }, [close, measure, open]);
+
+    React.useEffect(() => {
+      if (!open) return;
+      const first = panelRef.current?.querySelector(".dsh-context-curator-policy-slider");
+      first?.focus();
+    }, [open]);
+
+    React.useEffect(() => {
+      if (!open || !dirty) return;
+      const timer = setTimeout(() => { void saveValues(draftRef.current) }, 600);
+      return () => clearTimeout(timer);
+    }, [dirty, draft.capacity, draft.exposure, open, saveValues]);
+
+    React.useEffect(() => {
+      if (open && (locked || snapshot.status !== "ready")) close(false);
+    }, [close, locked, open, snapshot.status]);
+
+    const editDraft = (field, text) => {
+      const next = { ...draftRef.current, [field]: text };
+      draftRef.current = next;
+      setDraft(next);
+      setDirty(true);
+      setError("");
+    };
+
+    const chooseStop = (field, value, commit = true) => {
+      const next = { ...draftRef.current, [field]: String(value) };
+      draftRef.current = next;
+      setDraft(next);
+      setError("");
+      if (commit) {
+        setDirty(false);
+        void saveValues(next);
+      } else {
+        setDirty(true);
+      }
+    };
+
+    const commitInput = () => {
+      if (!dirty) return;
+      setDirty(false);
+      void saveValues(draftRef.current);
+    };
+
+    if (snapshot.status !== "ready") return null;
+
+    const panel = open && position ? ReactDOM.createPortal(
+      React.createElement("div", {
+        ref: panelRef,
+        className: "dsh-context-curator-policy-panel",
+        role: "dialog",
+        "aria-label": t("title"),
+        style: {
+          position: "fixed", left: position.left, width: position.width,
+          ...(position.bottom !== undefined ? { bottom: position.bottom } : { top: position.top }),
+          maxHeight: "min(70vh, 540px)", overflowY: "auto", zIndex: 2147483000,
+        },
+      },
+        React.createElement("div", { className: "dsh-context-curator-policy-head" },
+          React.createElement("div", { className: "dsh-context-curator-policy-head-copy" },
+            React.createElement("h2", { className: "dsh-context-curator-policy-title" }, t("title")),
+            React.createElement("p", { className: "dsh-context-curator-policy-subtitle" }, t("subtitle"))),
+          React.createElement("button", {
+            type: "button", className: "dsh-context-curator-policy-close", "aria-label": t("close"),
+            onClick: () => close(true),
+          }, "×")),
+        React.createElement("div", { className: "dsh-context-curator-policy-field" },
+          React.createElement("div", { className: "dsh-context-curator-policy-label-row" },
+            React.createElement("span", { className: "dsh-context-curator-policy-field-label" }, t("exposureLabel")),
+            React.createElement("button", {
+              type: "button",
+              className: "dsh-context-curator-policy-help",
+              "aria-label": `${t("exposureLabel")} ?`,
+              "aria-expanded": help === "exposure",
+              onClick: () => setHelp(current => current === "exposure" ? "" : "exposure"),
+            }, "?")),
+          help === "exposure" ? React.createElement("p", { className: "dsh-context-curator-policy-help-text" }, t("exposureHelp")) : null,
+          React.createElement("div", { className: "dsh-context-curator-policy-control-row" },
+            React.createElement(StopSlider, {
+              label: t("exposureLabel"), stops: EXPOSURE_STOPS, value: Number(draft.exposure),
+              disabled: !snapshot.writable,
+              onChange: (value, commit) => chooseStop("exposure", value, commit),
+            }),
+            React.createElement("div", { className: "dsh-context-curator-policy-value-wrap" },
+              React.createElement("input", {
+                className: "dsh-context-curator-policy-input", type: "number", min: "0.001", max: "1000", step: "0.001",
+                value: draft.exposure, disabled: !snapshot.writable,
+                "aria-label": t("exposureLabel"),
+                onChange: event => editDraft("exposure", event.target.value),
+                onBlur: commitInput,
+                onKeyDown: event => { if (event.key === "Enter") { event.preventDefault(); commitInput(); } },
+              })))),
+        React.createElement("div", { className: "dsh-context-curator-policy-field" },
+          React.createElement("div", { className: "dsh-context-curator-policy-label-row" },
+            React.createElement("span", { className: "dsh-context-curator-policy-field-label" }, t("capacityLabel")),
+            React.createElement("button", {
+              type: "button",
+              className: "dsh-context-curator-policy-help",
+              "aria-label": `${t("capacityLabel")} ?`,
+              "aria-expanded": help === "capacity",
+              onClick: () => setHelp(current => current === "capacity" ? "" : "capacity"),
+            }, "?")),
+          help === "capacity" ? React.createElement("p", { className: "dsh-context-curator-policy-help-text" }, t("capacityHelp")) : null,
+          React.createElement("div", { className: "dsh-context-curator-policy-control-row" },
+            React.createElement(StopSlider, {
+              label: t("capacityLabel"), stops: CAPACITY_STOPS, value: Number(draft.capacity),
+              disabled: !snapshot.writable,
+              onChange: (value, commit) => chooseStop("capacity", value, commit),
+              unit: "%",
+            }),
+            React.createElement("div", { className: "dsh-context-curator-policy-value-wrap" },
+              React.createElement("input", {
+                className: "dsh-context-curator-policy-input", type: "number", min: "1", max: "99", step: "1",
+                value: draft.capacity, disabled: !snapshot.writable,
+                "aria-label": t("capacityLabel"),
+                onChange: event => editDraft("capacity", event.target.value),
+                onBlur: commitInput,
+                onKeyDown: event => { if (event.key === "Enter") { event.preventDefault(); commitInput(); } },
+              }),
+              React.createElement("span", { className: "dsh-context-curator-policy-unit", "aria-hidden": "true" }, "%")))),
+        !snapshot.writable
+          ? React.createElement("p", { className: "dsh-context-curator-policy-note" }, t("readOnly"))
+          : error ? React.createElement("p", { className: "dsh-context-curator-policy-error", role: "alert" }, error) : null),
+      document.body) : null;
+
+    return React.createElement(React.Fragment, null,
+      React.createElement("button", {
+        ref: triggerRef,
+        type: "button",
+        className: "dsh-context-curator-policy-trigger",
+        title: `${t("exposureLabel")}: ${savedValues.exposure} · ${t("capacityLabel")}: ${savedValues.capacity}%`,
+        "aria-label": t("triggerAria"),
+        "aria-haspopup": "dialog",
+        "aria-expanded": open,
+        disabled: locked || snapshot.status !== "ready",
+        onMouseDown: event => event.preventDefault(),
+        onClick: openPanel,
+      },
+        React.createElement("span", { className: "dsh-context-curator-policy-badge", "aria-hidden": "true" }, "CC"),
+        React.createElement("span", { className: "dsh-context-curator-policy-label" }, `${savedValues.exposure} / ${savedValues.capacity}%`)),
+      panel);
+  }
+  const CHART_WIDTH = 760;
+  const CHART_HEIGHT = 220;
+  const CHART_PAD = 34;
+  const CHART_GRID = [0, 25, 50, 75, 100];
+
+  function formatClock(time) {
+    try {
+      return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    } catch (_error) { return ""; }
+  }
+
+  function asPercentRatio(value) {
+    return Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
+  }
+
+  function formatEstimatedCost(value) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount <= 0) return "≈ ¥0.0000";
+    return `≈ ¥${amount < 1 ? amount.toFixed(4) : amount.toFixed(2)}`;
+  }
+
+  const VISIBLE_LOG_EVENTS = new Set([
+    "admitted", "review_completed", "adopted", "offload_skipped", "terminal_failure",
+  ]);
+
+  function activityLabel(event, t) {
+    switch (event) {
+      case "admitted": return t("eventAdmitted");
+      case "stage_start": return t("eventStageStart");
+      case "stage_validated": return t("eventStageValidated");
+      case "review_completed": return t("eventReviewCompleted");
+      case "adopted": return t("eventAdopted");
+      case "offload_skipped": return t("eventOffloadSkipped");
+      case "queued": return t("eventQueued");
+      case "pressure_wait_start": return t("eventPressureWaitStart");
+      case "pressure_wait_end": return t("eventPressureWaitEnd");
+      case "terminal_failure": return t("eventTerminalFailure");
+      case "index_committed": return t("eventIndexCommitted");
+      case "view_checked": return t("eventViewChecked");
+      case "offload_candidate_retained": return t("eventCandidateRetained");
+      case "queued_exposure_rechecked": return t("eventExposureRechecked");
+      case "policy_updated": return t("eventPolicyUpdated");
+      case "measurement": return t("eventMeasurement");
+      case "stage_session_opened": return t("eventSessionOpened");
+      case "stage_output_normalized": return t("eventOutputNormalized");
+      default: return event;
+    }
+  }
+
+  function activityDetail(activity) {
+    const parts = [];
+    if (activity.event === "admitted" && activity.trigger) {
+      if (Array.isArray(activity.trigger.reasons) && activity.trigger.reasons.length) parts.push(activity.trigger.reasons.join(" + "));
+      if (Number.isFinite(activity.trigger.occupancy)) parts.push(`占用 ${asPercentRatio(activity.trigger.occupancy)}`);
+      if (Array.isArray(activity.trigger.crossed_watermarks) && activity.trigger.crossed_watermarks.length) {
+        parts.push(`水位 ${activity.trigger.crossed_watermarks.join(", ")}%`);
+      }
+    } else if (activity.event === "stage_start" || activity.event === "stage_validated" || activity.event === "stage_session_opened") {
+      if (activity.stage) parts.push(activity.stage);
+      if (activity.review_session) parts.push(activity.review_session);
+    } else if (activity.event === "review_completed") {
+      if (Array.isArray(activity.targets)) parts.push(activity.targets.length ? `${activity.targets.length} 个卸载目标` : "未卸载");
+    } else if (activity.event === "adopted") {
+      if (Number.isFinite(activity.offloaded_spans)) parts.push(`${activity.offloaded_spans} 个片段`);
+      if (Number.isFinite(activity.tokens) && Number.isFinite(activity.window) && activity.window > 0) {
+        parts.push(`占用 ${asPercentRatio(activity.tokens / activity.window)}`);
+      }
+    } else if (activity.event === "offload_skipped" || activity.event === "offload_candidate_retained") {
+      if (activity.reason) parts.push(activity.reason);
+      if (activity.ref) parts.push(activity.ref);
+    } else if (activity.event === "queued") {
+      if (Array.isArray(activity.reasons)) parts.push(activity.reasons.join(" + "));
+      if (activity.enteredAt) parts.push(formatClock(activity.enteredAt));
+    } else if (activity.event === "pressure_wait_end") {
+      if (Number.isFinite(activity.elapsed_ms)) parts.push(`${(activity.elapsed_ms / 1000).toFixed(2)}s`);
+    } else if (activity.event === "terminal_failure") {
+      if (activity.name) parts.push(activity.name);
+      if (activity.message) parts.push(activity.message);
+    } else if (activity.event === "index_committed") {
+      if (Number.isFinite(activity.experiences)) parts.push(`${activity.experiences} 条经历`);
+    } else if (activity.event === "view_checked") {
+      if (Number.isFinite(activity.requested)) parts.push(`请求 ${activity.requested}`);
+      if (Number.isFinite(activity.staged)) parts.push(`应用 ${activity.staged}`);
+    } else if (activity.event === "queued_exposure_rechecked") {
+      if (Number.isFinite(activity.revised_queued_exposure)) parts.push(`累计 ${activity.revised_queued_exposure.toFixed(2)}`);
+    } else if (activity.event === "policy_updated") {
+      if (Number.isFinite(activity.exposure_threshold)) parts.push(`交互积累 ${activity.exposure_threshold}`);
+      if (Number.isFinite(activity.capacity_trigger_percent)) parts.push(`容量 ${activity.capacity_trigger_percent}%`);
+    } else if (activity.event === "stage_output_normalized") {
+      if (activity.shape) parts.push(activity.shape);
+    } else if (activity.event === "measurement") {
+      if (Number.isFinite(activity.occupancy)) parts.push(`占用 ${asPercentRatio(activity.occupancy)}`);
+      if (Number.isFinite(activity.tokens) && Number.isFinite(activity.window)) parts.push(`${activity.tokens} / ${activity.window} tok`);
+      if (Number.isFinite(activity.native_threshold)) parts.push(`阈值 ${activity.native_threshold}`);
+    }
+    return parts.filter(Boolean).join(" · ");
+  }
+
+  const localSampleHistory = new Map();
+
+  function CuratorView({ useSession, useProjection, t }) {
+    const sessionId = useSession(snapshot => snapshot.sessionId);
+    const pressure = useProjection("contextPressure");
+    const [data, setData] = React.useState({ loading: true, error: "", samples: [], activities: [], estimatedCostCny: 0 });
+    const [sampleWindow, setSampleWindow] = React.useState(50);
+    const [localSamples, setLocalSamples] = React.useState(() => localSampleHistory.get(sessionId) ?? []);
+    const currentTokens = pressure?.projectedTokens ?? pressure?.pressureTokens;
+    const currentWindow = pressure?.contextWindow;
+    const currentOccupancy = Number.isFinite(currentTokens) && Number.isFinite(currentWindow) && currentWindow > 0
+      ? currentTokens / currentWindow
+      : null;
+
+    React.useEffect(() => {
+      if (currentOccupancy === null) return;
+      setLocalSamples(previous => {
+        const now = Date.now();
+        const last = previous.at(-1);
+        if (last && Math.abs(last.occupancy - currentOccupancy) < 1e-6 && now - last.time_ms < 5000) return previous;
+        const next = [...previous, { time_ms: now, occupancy: currentOccupancy }].slice(-120);
+        localSampleHistory.set(sessionId, next);
+        return next;
+      });
+    }, [currentOccupancy, sessionId]);
+
+    React.useEffect(() => {
+      let alive = true;
+      let timer;
+      const load = async () => {
+        try {
+          const response = await fetch(`/api/context-curator/status?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const next = await response.json();
+          if (!alive) return;
+          setData({
+            loading: false,
+            error: "",
+            samples: Array.isArray(next.samples) ? next.samples : [],
+            activities: Array.isArray(next.activities) ? next.activities : [],
+            estimatedCostCny: Number(next.estimated_cost_cny) || 0,
+          });
+        } catch (error) {
+          if (alive) setData(previous => ({ ...previous, loading: false, error: String(error?.message ?? error) }));
+        }
+      };
+      void load();
+      timer = setInterval(() => { void load(); }, 2000);
+      return () => { alive = false; clearInterval(timer); };
+    }, [sessionId]);
+
+    const allSamples = [...data.samples, ...localSamples].sort((left, right) => left.time_ms - right.time_ms);
+    const samples = sampleWindow > 0 ? allSamples.slice(-sampleWindow) : allSamples;
+    const latest = samples.at(-1)?.occupancy ?? 0;
+    const peak = samples.length ? Math.max(...samples.map(sample => Number(sample.occupancy) || 0)) : 0;
+    const xFor = index => samples.length <= 1
+      ? CHART_WIDTH / 2
+      : CHART_PAD + (index / (samples.length - 1)) * (CHART_WIDTH - CHART_PAD * 2);
+    const yFor = occupancy => CHART_HEIGHT - CHART_PAD - Math.max(0, Math.min(1, Number(occupancy) || 0)) * (CHART_HEIGHT - CHART_PAD * 2);
+    const points = samples.map((sample, index) => ({ x: xFor(index), y: yFor(sample.occupancy) }));
+    const line = points.map(point => `${point.x},${point.y}`).join(" ");
+    const area = points.length > 1
+      ? `M ${points[0].x} ${CHART_HEIGHT - CHART_PAD} L ${points.map(point => `${point.x} ${point.y}`).join(" L ")} L ${points.at(-1).x} ${CHART_HEIGHT - CHART_PAD} Z`
+      : "";
+    const last = points.at(-1);
+    const activities = data.activities.filter(activity => VISIBLE_LOG_EVENTS.has(activity.event)).slice(-60).reverse();
+
+    return React.createElement("div", { className: "dsh-context-curator-view" },
+      React.createElement("div", { className: "dsh-context-curator-view-head" },
+        React.createElement("div", null,
+          React.createElement("h2", { className: "dsh-context-curator-view-title" }, t("viewLabel")),
+          React.createElement("p", { className: "dsh-context-curator-view-subtitle" }, t("viewSubtitle")))),
+      React.createElement("section", { className: "dsh-context-curator-card" },
+        React.createElement("div", { className: "dsh-context-curator-card-head" },
+          React.createElement("h3", { className: "dsh-context-curator-section-title" }, t("chartTitle")),
+          React.createElement("div", { className: "dsh-context-curator-chart-meta" },
+            samples.length ? React.createElement(React.Fragment, null,
+              React.createElement("span", null, t("chartLatest"), " ", React.createElement("strong", null, asPercentRatio(latest))),
+              React.createElement("span", null, t("chartPeak"), " ", React.createElement("strong", null, asPercentRatio(peak)))) : null,
+            React.createElement("label", { className: "dsh-context-curator-chart-filter" },
+              t("chartFilter"),
+              React.createElement("select", {
+                value: String(sampleWindow),
+                onChange: event => setSampleWindow(Number(event.target.value)),
+              }, [20, 50, 100, 0].map(value => React.createElement("option", { key: String(value), value: String(value) },
+                value === 0 ? t("chartAll") : String(value))))))),
+        !samples.length
+          ? React.createElement("div", { className: "dsh-context-curator-empty" }, data.loading ? t("loading") : t("chartEmpty"))
+          : React.createElement("svg", {
+            className: "dsh-context-curator-chart", viewBox: `0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`,
+            role: "img", "aria-label": t("chartTitle"),
+          },
+            CHART_GRID.map(value => React.createElement("g", { key: value },
+              React.createElement("line", {
+                x1: CHART_PAD, x2: CHART_WIDTH - CHART_PAD, y1: yFor(value / 100), y2: yFor(value / 100),
+                className: "dsh-context-curator-chart-grid",
+              }),
+              React.createElement("text", {
+                x: CHART_PAD - 7, y: yFor(value / 100) + 3, textAnchor: "end",
+                className: "dsh-context-curator-chart-axis",
+              }, `${value}%`))),
+            area ? React.createElement("path", { className: "dsh-context-curator-chart-area", d: area }) : null,
+            points.length > 1 ? React.createElement("polyline", { className: "dsh-context-curator-chart-line", points: line }) : null,
+            last ? React.createElement("circle", { className: "dsh-context-curator-chart-dot", cx: last.x, cy: last.y, r: 4 }) : null)),
+      React.createElement("section", { className: "dsh-context-curator-card" },
+        React.createElement("div", { className: "dsh-context-curator-card-head" },
+          React.createElement("h3", { className: "dsh-context-curator-section-title" }, t("logsTitle")),
+          React.createElement("div", { className: "dsh-context-curator-chart-meta" },
+            React.createElement("span", null, t("estimatedCost"), " ",
+              React.createElement("strong", null, formatEstimatedCost(data.estimatedCostCny))))),
+        data.error
+          ? React.createElement("div", { className: "dsh-context-curator-empty dsh-context-curator-error" }, `${t("logsError")} ${data.error}`)
+          : !activities.length
+            ? React.createElement("div", { className: "dsh-context-curator-empty" }, data.loading ? t("loading") : t("logsEmpty"))
+            : React.createElement("div", { className: "dsh-context-curator-log-list" },
+              activities.map((activity, index) => {
+                const detail = activityDetail(activity);
+                return React.createElement("div", { className: "dsh-context-curator-log-row", key: `${activity.time_ms}-${index}` },
+                  React.createElement("div", { className: "dsh-context-curator-log-time" }, formatClock(activity.time_ms)),
+                  React.createElement("div", null,
+                    React.createElement("div", { className: "dsh-context-curator-log-event" }, activityLabel(activity.event, t)),
+                    detail ? React.createElement("div", { className: "dsh-context-curator-log-detail" }, detail) : null));
+              }))));
+  }
+
+  function apply(ctx) {
+    installStyles();
+    const t = ctx.locale.bind(NS);
+    ctx.effect(() => ctx.locale.register(NS, { zh, en }), "context-curator: locale");
+    const policyForm = ctx.configForms.get(ENTRY_ID);
+    ctx.effect(
+      () => ctx.configForms.whileServed([ENTRY_ID], () => ctx.slots.inject("conversation.input.activity", () => ctx.slots.register({
+        name: "conversation.input.activity",
+        locale: NS,
+        inject: () => ({ policyForm }),
+      }, PolicyControl))),
+      "context-curator: composer policy control");
+    ctx.effect(() => ctx.slots.inject("conversation.view", () => ctx.slots.register({
+      name: "conversation.view",
+      id: "context-curator",
+      order: 20,
+      locale: NS,
+      label: () => t("viewLabel"),
+      inject: () => ({}),
+    }, CuratorView)), "context-curator: conversation view");
+  }
+
+  exports.apply = apply;
+  exports.inject = ["locale", "slots", "configForms"];
+  return module.exports;
+}});
