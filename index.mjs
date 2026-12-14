@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { runStage } from './agent.mjs'
 import { reviewDirectory } from './task-origin.mjs'
-import { captureContext, OFFLOAD_MARKER, registerHistory, stillVisible } from './context.mjs'
+import { captureContext, historyContext, OFFLOAD_MARKER, registerHistory, stillVisible } from './context.mjs'
+import { hasSteps, matchesSnapshot, snapshotData, snapshotInput, snapshotProtocol, snapshotRules, validateSnapshot } from './snapshot.mjs'
 import {
   analysisInput, emptyIndex, indexedExperiences, indexingCandidates, ReviewSchedule, triggerPacket, validateAnalysis, validatePlan,
   validatePlanShape,
@@ -16,9 +18,28 @@ import { mountForegroundBudget } from './foreground-budget.mjs'
 const defaultExposureThreshold = 7.2
 const defaultCapacityTriggerPercent = 30
 
+// The SDK marks its own foreground requests in a module-local WeakSet. A
+// profile installation can resolve the same SDK version from a different
+// path. Consult the running DSH installation's marker in that case.
+function hostRequestCheck() {
+  if (!process.argv[1]) return isAgentLoopRequest
+  try {
+    const entry = realpathSync(process.argv[1])
+    const manifest = JSON.parse(readFileSync(join(dirname(entry), '..', 'package.json'), 'utf8'))
+    if (manifest.name === '@deepseek-ai/dsh' && manifest.version === '0.2.2-rc.5') {
+      const loop = createRequire(entry).resolve('@deepseek-ai/dsh-agent-loop')
+      const host = createRequire(loop)('@deepseek-ai/dsh-llm').isAgentLoopRequest
+      if (typeof host === 'function') return host
+    }
+  } catch { /* Embedded SDK hosts can supply the peer dependency directly. */ }
+  return isAgentLoopRequest
+}
+const isForegroundRequest = hostRequestCheck()
+
 /** Plugin configuration. The two trigger fields are editable while the plugin stays mounted. */
 export const Config = z.object({
   enabled: z.boolean().default(true),
+  snapshotReview: z.boolean().default(false),
   continuousReview: z.boolean().default(false),
   relayReviewSession: z.boolean().default(false),
   stageReadyAtIdle: z.boolean().default(false),
@@ -79,7 +100,8 @@ const recordSample = (sessionId, sample) => {
 }
 export function apply(ctx, config = {}) {
   const enabled = config.enabled !== false
-  const continuous = config.continuousReview === true
+  const snapshotMode = config.snapshotReview === true
+  const continuous = !snapshotMode && config.continuousReview === true
   const route = {
     provider: config.provider ?? 'deepseek-official', model: config.model ?? 'deepseek-flash', reasoningEffort: 'max',
     ...(config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens }),
@@ -87,6 +109,7 @@ export function apply(ctx, config = {}) {
   const directory = config.stateDirectory ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'context-curator')
   const states = new Map()
   const reviews = new Map()
+  const origins = new WeakMap()
   const lifetime = new AbortController()
   const recordUsage = (sessionId, usage) => {
     const previous = diagnosticUsage.get(sessionId) ?? {
@@ -110,11 +133,11 @@ export function apply(ctx, config = {}) {
   }
   const budget = config.foregroundBudgetFile && mountForegroundBudget(ctx, config.foregroundBudgetFile, audit)
 
-  registerHistory(ctx, agent => {
+  registerHistory(ctx, (agent, args) => {
     if (!agent) return
     if (reviews.has(agent.id)) return reviews.get(agent.id)
     const state = states.get(agent.id)
-    return { ...captureContext(agent.session, state?.goal), index: state?.index ?? emptyIndex() }
+    return historyContext(agent.session, state?.goal, state?.index ?? emptyIndex(), args)
   })
   if (!enabled) return
   const sampleCaptureAttempts = new Map()
@@ -187,11 +210,12 @@ export function apply(ctx, config = {}) {
       },
     }), 'context-curator: status route')
   })
-  if (continuous) {
-    ctx.sessionLogDeepSeek.registerExclusion(({ sessionId }) => sessionId.startsWith(continuousSessionPrefix))
+  if (continuous || snapshotMode) {
+    const reviewPrefix = snapshotMode ? 'context-curator-snapshot-' : continuousSessionPrefix
+    ctx.sessionLogDeepSeek.registerExclusion(({ sessionId }) => sessionId.startsWith(reviewPrefix))
     if (config.relayReviewSession === true) {
       ctx.deepseekLlmApiExtensions.register('dsh_context_curator_review_session', {
-        prepare: ({ sessionId }) => sessionId?.startsWith(continuousSessionPrefix) ? { value: sessionId } : undefined,
+        prepare: ({ sessionId }) => sessionId?.startsWith(reviewPrefix) ? { value: sessionId } : undefined,
       })
     }
   }
@@ -262,7 +286,7 @@ export function apply(ctx, config = {}) {
 
   ctx.on('llm/stream', async function* (request, next) {
     const state = states.get(request.sessionId)
-    const observation = state && isAgentLoopRequest(request) ? await measure(ctx, state, request.signal) : undefined
+    const observation = state && isForegroundRequest(request) ? await measure(ctx, state, request.signal) : undefined
     let observed = false
     for await (const chunk of next()) {
       if (!observed && observation) {
@@ -281,7 +305,7 @@ export function apply(ctx, config = {}) {
             : prepared.cues.every(id => requestIds.has(id))
           if (applied) {
             if (prepared.before) state.schedule.rearmAfterReduction(prepared.before, observation)
-            audit('adopted', { job: prepared.job, session: state.agent.id, cwd: state.cwd, tokens: observation.tokens,
+            audit('adopted', { job: prepared.job, session: state.agent.id, cwd: state.cwd, tokens: observation.tokens, window: observation.window,
               offloaded_spans: (prepared.replacements ?? prepared.cues).length, offloaded_messages: prepared.messages,
               estimated_net_input_tokens: prepared.estimatedNetInputTokens })
             adopted = prepared
@@ -293,7 +317,7 @@ export function apply(ctx, config = {}) {
         let trigger = state.schedule.eligible(observation, true)
         let history
         if (trigger.occupancy * 100 < trigger.capacityTriggerPercent && trigger.reasons.includes('interaction_exposure')) {
-          history = reviewableHistory(state.agent.session, state.goal)
+          history = snapshotMode ? hasSteps(state.agent.session, state.goal) : reviewableHistory(state.agent.session, state.goal)
           if (!history) trigger = state.schedule.eligible(observation, false)
         }
         if (recheck) {
@@ -331,31 +355,32 @@ export function apply(ctx, config = {}) {
     const existing = states.get(agent.id)
     if (existing?.agent.session === agent.session) return existing
     const path = join(directory, `${digest(String(agent.id))}.json`)
-    let saved
-    try { saved = JSON.parse(readFileSync(path, 'utf8')) } catch (error) {
-      if (error.code !== 'ENOENT') throw error
+    const { store, saved } = openState(path, snapshotMode)
+    if (saved && (snapshotMode ? saved.snapshotVersion !== 1 : saved.snapshotVersion !== undefined)) {
+      throw new Error('Review mode mismatch: use a separate foreground session')
     }
     const state = {
-      agent, path, schedule: new ReviewSchedule(saved?.schedule, readExposureThreshold(config), readCapacityTriggerPercent(config)),
+      agent, store, schedule: new ReviewSchedule(saved?.schedule, readExposureThreshold(config), readCapacityTriggerPercent(config)),
       index: saved?.index ?? emptyIndex(),
       goal: saved?.goal, ready: saved?.ready, recovery: saved?.recovery, prepared: saved?.prepared, pending: saved?.pending,
-      reviewSession: saved?.reviewSession,
+      reviewSession: saved?.reviewSession, reviewedThrough: saved?.reviewedThrough,
     }
     states.set(agent.id, state)
     return state
   }
 
   function persist(state) {
-    const temporary = `${state.path}.tmp`
-    writeFileSync(temporary, JSON.stringify({
+    state.store.save({
+      ...(snapshotMode && { snapshotVersion: 1, reviewedThrough: state.reviewedThrough }),
       schedule: state.schedule.snapshot(), index: state.index, goal: state.goal,
       ready: state.ready, recovery: state.recovery, prepared: state.prepared, pending: state.pending,
       reviewSession: state.reviewSession,
-    }), { mode: 0o600 })
-    renameSync(temporary, state.path)
+    })
   }
 
   function recheckQueuedExposure(state, prepared, observation) {
+    // Do not rewrite the integral of the already observed requests.
+    if (snapshotMode) return
     const pending = state.pending
     const queued = pending?.exposure
     if (queued?.job !== prepared.job || !pendingContinues(state, pending)
@@ -368,6 +393,14 @@ export function apply(ctx, config = {}) {
   }
 
   function startReview(state, measurement, trigger, { pendingMessages = [], groupedSnapshot } = {}) {
+    if (snapshotMode) {
+      const job = {
+        id: randomUUID(), cwd: state.cwd, goal: state.goal, window: measurement.window,
+        trigger: triggerPacket(measurement, trigger),
+        ...snapshotData(state.agent.session, state.goal, pendingMessages),
+      }
+      return admitJob(state, job, trigger)
+    }
     const groupInteractions = config.candidateReview === true
     const snapshot = (groupInteractions ? groupedSnapshot : undefined)
       ?? captureContext(state.agent.session, state.goal, groupInteractions)
@@ -384,6 +417,11 @@ export function apply(ctx, config = {}) {
       evidence: [...snapshot.evidence], records: [...snapshot.records], view: [...snapshot.view], groupInteractions,
     }
     if (continuous) job.goalRef = snapshot.dialogue.findLast(entry => entry.speaker === 'user')?.ref
+    origins.set(job, { session: state.agent.session, through: state.agent.session.seq })
+    admitJob(state, job, trigger)
+  }
+
+  function admitJob(state, job, trigger) {
     jobSessions.set(job.id, state.agent.id)
     state.schedule.admit(trigger)
     const pendingSince = state.pending?.enteredAt
@@ -396,14 +434,47 @@ export function apply(ctx, config = {}) {
 
   function resumeReview(state) {
     const job = state.recovery
+    jobSessions.set(job.id, state.agent.id)
     const active = { data: job }
     state.active = active
-    active.done = runReview(state, job).catch(error => {
+    active.done = (snapshotMode ? runSnapshot(state, job) : runReview(state, job)).catch(error => {
       if (lifetime.signal.aborted) return
       audit('terminal_failure', { job: job.id, name: error.name, message: error.message })
       state.recovery = undefined
       persist(state)
-    }).finally(() => { state.active = undefined })
+    }).finally(() => { state.active = undefined; jobSessions.delete(job.id) })
+  }
+
+  async function runSnapshot(state, job) {
+    if (job.repairStage) throw new Error('Interrupted snapshot correction: keep the current view')
+    const session = state.agent.session
+    const { records, packet, view, job: expanded } = snapshotInput(job, session, state.index)
+    const id = 'context-curator-snapshot-' + randomUUID()
+    const protocol = snapshotProtocol(packet)
+    reviews.set(id, { records, view, session, through: job.through, lazyHistory: true, index: state.index, protocol })
+    audit('stage_start', { job: job.id, stage: 'review', review_session: id, cwd: job.cwd, snapshot_version: 1 })
+    try {
+      const result = await runStage(ctx, {
+        id, route, cwd: job.cwd, workspace: config.reviewWorkspace, stage: 'review',
+        packet, window: job.window, signal: lifetime.signal, snapshotRules, protocol,
+        validate: (value, reject) => validateSnapshot(value, expanded, state.index, view, reject),
+        onRepair() { job.repairStage = 'review'; persist(state) },
+        audit: (event, data) => audit(event, { job: job.id, ...data }),
+        onUsage: usage => recordUsage(state.agent.id, usage),
+      })
+      lifetime.signal.throwIfAborted()
+      state.index = result.index
+      state.ready = { job: job.id, units: result.selected, goal: job.goal, direct: true }
+      state.recovery = undefined
+      state.reviewedThrough = job.through
+      persist(state)
+      audit('stage_validated', { job: job.id, stage: 'review' })
+      audit('index_committed', { job: job.id, through: job.through, experiences: Object.keys(state.index.experiences).length })
+      for (const detail of result.retained) audit('offload_candidate_retained', { job: job.id, ...detail })
+      audit('review_completed', { job: job.id, targets: result.selected.map(unit => unit.ref),
+        decisions: result.selected.map(({ ref, decision }) => ({ ref, ...decision })), subgoal: result.subgoal })
+    } finally { reviews.delete(id) }
+    if (config.stageReadyAtIdle) await stageIdle(state)
   }
 
   async function runReview(state, job) {
@@ -422,7 +493,7 @@ export function apply(ctx, config = {}) {
     const stage = async (name, packet, validate) => {
       const id = (continuous && state.reviewSession)
         || `${continuous ? continuousSessionPrefix : `context-curator-${name}-`}${randomUUID()}`
-      reviews.set(id, { records, view, index: state.index })
+      reviews.set(id, { records, view, index: state.index, ...origins.get(job) })
       audit('stage_start', { job: job.id, stage: name, review_session: id, cwd: job.cwd,
         ...(continuous && { continuous: true }) })
       try {
@@ -567,6 +638,10 @@ export function apply(ctx, config = {}) {
   }
 
   async function applyAndMeasure(state, before, signal, boundary, messages) {
+    // There is no await between the fresh pre-step measurement and this call on
+    // the ordinary path. Pressure waits may span a completed review or a new turn.
+    if (!state.ready && before && !boundary && before.tokens < before.nativeThreshold
+        && before.revision === state.agent.session.seq) return before
     const prepared = applyReady(state, before, boundary, messages)
     const after = await measure(ctx, state, signal)
     if (prepared && before && after && before.window === after.window
@@ -590,9 +665,10 @@ export function apply(ctx, config = {}) {
     if (updates) {
       for (const unit of ready.units) {
         const spans = unit.spans ?? [unit.seqs]
-        if (!spans.every(seqs => stillVisible(session, seqs))
+        if (!(snapshotMode ? matchesSnapshot(session, unit) : spans.every(seqs => stillVisible(session, seqs)))
           || !unit.sources.every(source => indexedExperiences([source], state.index).length)) {
           retained.source_unavailable += 1
+          if (snapshotMode) audit('offload_candidate_retained', { job: ready.job, session: state.agent.id, ref: unit.ref, reason: 'integrity' })
           continue
         }
         for (const seqs of spans) {
@@ -611,13 +687,14 @@ export function apply(ctx, config = {}) {
           const event = session.eventAt(seq)
           if (event?.type === 'assistant/message' || event?.type === 'user/message') messages.add(seq)
         }
+        if (snapshotMode) audit('offload_applied', { job: ready.job, session: state.agent.id, ref: unit.ref, kind: unit.kind, spans: spans.length })
       }
     } else {
       retained.instructions_unverified = ready.units.length
     }
     const prepared = replacements.length ? { job: ready.job, before, replacements, removedIds, messages: messages.size } : undefined
     if (prepared) state.prepared = prepared
-    audit('view_checked', { job: ready.job, requested: ready.units.length, staged: replacements.length, boundary,
+    audit('view_checked', { job: ready.job, session: state.agent.id, requested: ready.units.length, staged: replacements.length, boundary,
       ...(updates?.length && { continued: updates.length }), retained })
     persist(state)
     return prepared
@@ -625,6 +702,125 @@ export function apply(ctx, config = {}) {
 }
 
 const digest = value => createHash('sha256').update(value).digest('hex')
+
+function publishFile(path, text, durable) {
+  const temporary = `${path}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temporary, text, { flag: 'wx', mode: 0o600, flush: durable })
+    renameSync(temporary, path)
+  } catch (error) {
+    if (error.code !== 'EEXIST') {
+      try { unlinkSync(temporary) } catch { /* No file was created or the next save will reclaim it. */ }
+    }
+    throw error
+  }
+}
+
+function syncParent(path) {
+  if (process.platform === 'win32') return
+  const fd = openSync(dirname(path), 'r')
+  try { fsyncSync(fd) } finally { closeSync(fd) }
+}
+
+export function openState(path, snapshotMode) {
+  // Preserve the v0.1 checkpoint for rollback. Only committed evidence and
+  // scheduling state transfer. Never replay a pending edit in another protocol.
+  const store = new CuratorStore(snapshotMode ? path + '.snapshot-v1' : path)
+  let saved = store.load()
+  if (snapshotMode && !saved) {
+    const previous = new CuratorStore(path).load()
+    if (previous && previous.snapshotVersion === undefined) {
+      const { index, schedule, goal } = previous
+      saved = { snapshotVersion: 1, index, schedule, goal }
+    }
+  }
+  return { store, saved }
+}
+
+// One writer per foreground session. Keep immutable records beside the manifest.
+export class CuratorStore {
+  #index
+  #review
+  #obsolete = new Set()
+
+  constructor(path) {
+    this.path = path
+  }
+
+  #read(kind, hash) {
+    if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid Curator snapshot digest')
+    const file = `${this.path}.${kind}-${hash}`
+    const bytes = readFileSync(file)
+    if (digest(bytes) !== hash) throw new Error(`Corrupt Curator ${kind} snapshot`)
+    return { file, hash, value: JSON.parse(bytes) }
+  }
+
+  load() {
+    let saved
+    try { saved = JSON.parse(readFileSync(this.path, 'utf8')) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    // Only reclaim our own abandoned artifacts, and only after the next commit.
+    const prefix = basename(this.path) + '.'
+    for (const name of readdirSync(dirname(this.path))) {
+      if (name.startsWith(prefix) && /^(?:(?:index|review)-[a-f0-9]{64}(?:\.[a-f0-9-]{36}\.tmp)?|[a-f0-9-]{36}\.tmp)$/.test(name.slice(prefix.length))) {
+        this.#obsolete.add(join(dirname(this.path), name))
+      }
+    }
+    if (saved?.storeVersion === undefined) return saved // Original inline checkpoint.
+    const { storeVersion, indexHash, reviewHash, ...state } = saved
+    if (storeVersion !== 2 || Boolean(state.recovery) !== (reviewHash !== undefined)) {
+      throw new Error('Invalid Curator checkpoint')
+    }
+    this.#index = this.#read('index', indexHash)
+    state.index = this.#index.value
+    if (state.recovery) {
+      this.#review = this.#read('review', reviewHash)
+      Object.assign(state.recovery, this.#review.value)
+    }
+    return state
+  }
+
+  #snapshot(kind, value) {
+    const text = JSON.stringify(value)
+    const hash = digest(text)
+    const file = `${this.path}.${kind}-${hash}`
+    publishFile(file, text, true)
+    this.#obsolete.add(file)
+    return { file, hash, value }
+  }
+
+  save({ index, recovery, ...state }) {
+    const nextIndex = this.#index?.value === index ? this.#index : this.#snapshot('index', index)
+    let nextReview
+    if (recovery) {
+      const { dialogue, evidence, records, view, ...progress } = recovery
+      state.recovery = progress
+      const prior = this.#review?.value
+      nextReview = prior && prior.dialogue === dialogue && prior.evidence === evidence
+        && prior.records === records && prior.view === view
+        ? this.#review : this.#snapshot('review', { dialogue, evidence, records, view })
+    }
+    const changed = nextIndex !== this.#index || nextReview !== this.#review
+    if (changed) syncParent(this.path)
+    publishFile(this.path, JSON.stringify({
+      ...state, storeVersion: 2, indexHash: nextIndex.hash, reviewHash: nextReview?.hash,
+    }), changed)
+    if (changed || this.#obsolete.size) syncParent(this.path)
+    if (this.#index) this.#obsolete.add(this.#index.file)
+    if (this.#review) this.#obsolete.add(this.#review.file)
+    this.#index = nextIndex
+    this.#review = nextReview
+    this.#obsolete.delete(nextIndex.file)
+    this.#obsolete.delete(nextReview?.file)
+    for (const file of this.#obsolete) {
+      try { unlinkSync(file) } catch (error) {
+        if (error.code !== 'ENOENT') continue
+      }
+      this.#obsolete.delete(file)
+    }
+  }
+}
 
 function reviewableHistory(session, goal) {
   if (!goal || !session.surface.nodes.some(seq => {
@@ -695,7 +891,8 @@ async function measure(ctx, state, signal) {
     recordSample(state.agent.id, {
       step: state.step ?? null, tokens, window, occupancy: tokens / window, native_threshold: nativeThreshold,
     })
-    return { step: state.step, window, tokens, nativeThreshold, reserved, boundary, pressureEnabled: config.auto }
+    return { step: state.step, window, tokens, nativeThreshold, reserved, boundary, pressureEnabled: config.auto,
+      revision: session.seq }
   } catch (error) {
     signal?.throwIfAborted()
     ctx.logger.warn(`Context Curator native measurement unavailable: ${error.message}`)

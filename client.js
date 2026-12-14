@@ -30,10 +30,13 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     chartLatest: "Latest",
     chartPeak: "Peak",
     chartFilter: "Recent",
-    chartAll: "All",
+    chartAll: "All retained",
+    chartHint: "The occupancy line and event markers share one time range. This view keeps in-memory data from the current DSH run only: up to 320 server samples plus 120 live samples per session, cleared when DSH restarts.",
     logsTitle: "Curator activity",
     estimatedCost: "Estimated cost",
     logsEmpty: "No trigger or offload activity yet.",
+    logsEmptyRange: "No trigger or offload activity in this chart range.",
+    logsHint: "Activity is also in-memory for this DSH run: up to 120 recent events per session are read, and the latest 60 visible events are shown here.",
     logsError: "Unable to load Curator activity.",
     loading: "Loading…",
     eventAdmitted: "Review triggered",
@@ -75,10 +78,13 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     chartLatest: "当前",
     chartPeak: "峰值",
     chartFilter: "最近",
-    chartAll: "全部",
+    chartAll: "全部保留",
+    chartHint: "占用折线和事件标记共用同一时间范围。这里只保留本次 DSH 运行的内存数据：每个会话服务端最多 320 个采样点，前端另保留 120 个实时采样点，DSH 重启后清空。",
     logsTitle: "管家日志活动",
     estimatedCost: "累计花费（估算）",
     logsEmpty: "暂无触发或卸载记录。",
+    logsEmptyRange: "当前趋势时间范围内暂无触发或卸载记录。",
+    logsHint: "日志同样只保留本次 DSH 运行的内存记录：每个会话最多读取最近 120 条活动，此处显示其中最近 60 条可见事件。",
     logsError: "无法读取管家日志活动。",
     loading: "加载中…",
     eventAdmitted: "触发审查",
@@ -212,6 +218,22 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     .dsh-context-curator-chart-area { fill: rgba(91,91,214,.16); }
     .dsh-context-curator-chart-line { fill: none; stroke: var(--dsw-alias-state-business-primary, #5b5bd6); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     .dsh-context-curator-chart-dot { fill: var(--dsw-alias-state-business-primary, #5b5bd6); }
+    .dsh-context-curator-chart-event-line { stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 5; opacity: .42; }
+    .dsh-context-curator-chart-event-dot { fill: currentColor; stroke: var(--dsw-alias-bg-module-platform, #fff); stroke-width: 1.2; }
+    .dsh-context-curator-chart-event.is-admitted { color: #818cf8; }
+    .dsh-context-curator-chart-event.is-review-completed { color: #f59e0b; }
+    .dsh-context-curator-chart-event.is-adopted { color: #22c55e; }
+    .dsh-context-curator-chart-event.is-offload-skipped { color: #94a3b8; }
+    .dsh-context-curator-chart-event.is-terminal-failure { color: #ef4444; }
+    .dsh-context-curator-chart-hint, .dsh-context-curator-log-hint { margin: 7px 0 0; color: var(--dsw-alias-label-caption, rgba(80,80,80,.65)); font-size: 10px; line-height: 1.45; }
+    .dsh-context-curator-chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; margin-top: 5px; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 10px; }
+    .dsh-context-curator-chart-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+    .dsh-context-curator-chart-legend-dot { display: inline-block; width: 6px; height: 6px; flex: none; border-radius: 999px; }
+    .dsh-context-curator-chart-legend-dot.is-admitted { background: #818cf8; }
+    .dsh-context-curator-chart-legend-dot.is-review-completed { background: #f59e0b; }
+    .dsh-context-curator-chart-legend-dot.is-adopted { background: #22c55e; }
+    .dsh-context-curator-chart-legend-dot.is-offload-skipped { background: #94a3b8; }
+    .dsh-context-curator-chart-legend-dot.is-terminal-failure { background: #ef4444; }
     .dsh-context-curator-empty { padding: 28px 8px; text-align: center; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
     .dsh-context-curator-error { color: var(--dsw-alias-state-error-primary, #c62828); }
     .dsh-context-curator-log-list { max-height: 330px; overflow: auto; padding-right: 4px; }
@@ -654,7 +676,9 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
       if (Array.isArray(activity.targets)) parts.push(activity.targets.length ? `${activity.targets.length} 个卸载目标` : "未卸载");
     } else if (activity.event === "adopted") {
       if (Number.isFinite(activity.offloaded_spans)) parts.push(`${activity.offloaded_spans} 个片段`);
-      if (Number.isFinite(activity.tokens) && Number.isFinite(activity.window) && activity.window > 0) {
+      if (Number.isFinite(activity.occupancy)) {
+        parts.push(`占用 ${asPercentRatio(activity.occupancy)}`);
+      } else if (Number.isFinite(activity.tokens) && Number.isFinite(activity.window) && activity.window > 0) {
         parts.push(`占用 ${asPercentRatio(activity.tokens / activity.window)}`);
       }
     } else if (activity.event === "offload_skipped" || activity.event === "offload_candidate_retained") {
@@ -689,13 +713,40 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
   }
 
   const localSampleHistory = new Map();
+  const CHART_RANGE_GRACE_MS = 2000;
+  const SINGLE_SAMPLE_RANGE_MS = 60000;
+  const ACTIVITY_SAMPLE_MATCH_MS = 5000;
+
+  function eventClassName(event) {
+    return String(event ?? "").replace(/_/g, "-");
+  }
+
+  function addSampleOccupancy(activity, samples) {
+    if (activity.event !== "adopted" || !samples.length) return activity;
+    const activityTime = Number(activity.time_ms);
+    if (!Number.isFinite(activityTime)) return activity;
+    let nearest;
+    let nearestDistance = Infinity;
+    for (const sample of samples) {
+      const sampleTime = Number(sample.time_ms);
+      if (!Number.isFinite(sampleTime)) continue;
+      const distance = Math.abs(sampleTime - activityTime);
+      if (distance < nearestDistance) {
+        nearest = sample;
+        nearestDistance = distance;
+      }
+    }
+    if (!nearest || nearestDistance > ACTIVITY_SAMPLE_MATCH_MS) return activity;
+    const occupancy = Number(nearest.occupancy);
+    return Number.isFinite(occupancy) ? { ...activity, occupancy } : activity;
+  }
 
   function CuratorView({ useSession, useProjection, t }) {
     const sessionId = useSession(snapshot => snapshot.sessionId);
     const pressure = useProjection("contextPressure");
     const [data, setData] = React.useState({ loading: true, error: "", samples: [], activities: [], estimatedCostCny: 0 });
     const [sampleWindow, setSampleWindow] = React.useState(50);
-    const [localSamples, setLocalSamples] = React.useState(() => localSampleHistory.get(sessionId) ?? []);
+    const [, bumpLocalSamples] = React.useReducer(value => value + 1, 0);
     const currentTokens = pressure?.projectedTokens ?? pressure?.pressureTokens;
     const currentWindow = pressure?.contextWindow;
     const currentOccupancy = Number.isFinite(currentTokens) && Number.isFinite(currentWindow) && currentWindow > 0
@@ -704,14 +755,13 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
 
     React.useEffect(() => {
       if (currentOccupancy === null) return;
-      setLocalSamples(previous => {
-        const now = Date.now();
-        const last = previous.at(-1);
-        if (last && Math.abs(last.occupancy - currentOccupancy) < 1e-6 && now - last.time_ms < 5000) return previous;
-        const next = [...previous, { time_ms: now, occupancy: currentOccupancy }].slice(-120);
-        localSampleHistory.set(sessionId, next);
-        return next;
-      });
+      const previous = localSampleHistory.get(sessionId) ?? [];
+      const now = Date.now();
+      const last = previous.at(-1);
+      if (last && Math.abs(last.occupancy - currentOccupancy) < 1e-6 && now - last.time_ms < 5000) return;
+      const next = [...previous, { time_ms: now, occupancy: currentOccupancy }].slice(-120);
+      localSampleHistory.set(sessionId, next);
+      bumpLocalSamples();
     }, [currentOccupancy, sessionId]);
 
     React.useEffect(() => {
@@ -739,22 +789,124 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
       return () => { alive = false; clearInterval(timer); };
     }, [sessionId]);
 
-    const allSamples = [...data.samples, ...localSamples].sort((left, right) => left.time_ms - right.time_ms);
+    const localSamples = localSampleHistory.get(sessionId) ?? [];
+    const allSamples = [...data.samples, ...localSamples]
+      .filter(sample => Number.isFinite(Number(sample.time_ms)))
+      .sort((left, right) => Number(left.time_ms) - Number(right.time_ms));
     const samples = sampleWindow > 0 ? allSamples.slice(-sampleWindow) : allSamples;
     const latest = samples.at(-1)?.occupancy ?? 0;
     const peak = samples.length ? Math.max(...samples.map(sample => Number(sample.occupancy) || 0)) : 0;
-    const xFor = index => samples.length <= 1
-      ? CHART_WIDTH / 2
-      : CHART_PAD + (index / (samples.length - 1)) * (CHART_WIDTH - CHART_PAD * 2);
     const yFor = occupancy => CHART_HEIGHT - CHART_PAD - Math.max(0, Math.min(1, Number(occupancy) || 0)) * (CHART_HEIGHT - CHART_PAD * 2);
-    const points = samples.map((sample, index) => ({ x: xFor(index), y: yFor(sample.occupancy) }));
+
+    const visibleEvents = data.activities
+      .filter(activity => VISIBLE_LOG_EVENTS.has(activity.event))
+      .filter(activity => Number.isFinite(Number(activity.time_ms)))
+      .map(activity => addSampleOccupancy(activity, allSamples));
+    let rangeStart = samples.length ? Number(samples[0].time_ms) : null;
+    let rangeEnd = samples.length ? Number(samples.at(-1).time_ms) : null;
+    let scopedEvents = visibleEvents;
+    if (samples.length) {
+      const scopeStart = rangeStart - CHART_RANGE_GRACE_MS;
+      const scopeEnd = rangeEnd + CHART_RANGE_GRACE_MS;
+      scopedEvents = visibleEvents.filter(activity => {
+        const time = Number(activity.time_ms);
+        return time >= scopeStart && time <= scopeEnd;
+      });
+      if (scopedEvents.length) {
+        rangeStart = Math.min(rangeStart, ...scopedEvents.map(activity => Number(activity.time_ms)));
+        rangeEnd = Math.max(rangeEnd, ...scopedEvents.map(activity => Number(activity.time_ms)));
+      }
+    }
+    if (samples.length && !(rangeEnd > rangeStart)) {
+      rangeStart -= SINGLE_SAMPLE_RANGE_MS;
+      rangeEnd += SINGLE_SAMPLE_RANGE_MS;
+    }
+    const hasRange = samples.length > 0 && Number.isFinite(rangeStart) && Number.isFinite(rangeEnd) && rangeEnd > rangeStart;
+    const xForTime = time => hasRange
+      ? CHART_PAD + ((Number(time) - rangeStart) / (rangeEnd - rangeStart)) * (CHART_WIDTH - CHART_PAD * 2)
+      : CHART_WIDTH / 2;
+    const points = samples.map(sample => ({ x: xForTime(sample.time_ms), y: yFor(sample.occupancy) }));
     const line = points.map(point => `${point.x},${point.y}`).join(" ");
     const area = points.length > 1
       ? `M ${points[0].x} ${CHART_HEIGHT - CHART_PAD} L ${points.map(point => `${point.x} ${point.y}`).join(" L ")} L ${points.at(-1).x} ${CHART_HEIGHT - CHART_PAD} Z`
       : "";
     const last = points.at(-1);
-    const activities = data.activities.filter(activity => VISIBLE_LOG_EVENTS.has(activity.event)).slice(-60).reverse();
+    const activities = scopedEvents.slice(-60);
+    const displayActivities = activities.slice().reverse();
+    const eventMarkers = samples.length
+      ? activities.map((activity, index) => ({
+        activity,
+        index,
+        x: Math.max(CHART_PAD, Math.min(CHART_WIDTH - CHART_PAD, xForTime(activity.time_ms))),
+      }))
+      : [];
+    const markerEvents = [...new Set(activities.map(activity => activity.event))];
+    const xTicks = hasRange ? [rangeStart, (rangeStart + rangeEnd) / 2, rangeEnd] : [];
+    const xTickAnchors = ["start", "middle", "end"];
 
+    const chart = !samples.length
+      ? React.createElement("div", { className: "dsh-context-curator-empty" }, data.loading ? t("loading") : t("chartEmpty"))
+      : React.createElement(React.Fragment, null,
+        React.createElement("svg", {
+          className: "dsh-context-curator-chart", viewBox: `0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`,
+          role: "img", "aria-label": t("chartTitle"),
+        },
+          CHART_GRID.map(value => React.createElement("g", { key: value },
+            React.createElement("line", {
+              x1: CHART_PAD, x2: CHART_WIDTH - CHART_PAD, y1: yFor(value / 100), y2: yFor(value / 100),
+              className: "dsh-context-curator-chart-grid",
+            }),
+            React.createElement("text", {
+              x: CHART_PAD - 7, y: yFor(value / 100) + 3, textAnchor: "end",
+              className: "dsh-context-curator-chart-axis",
+            }, `${value}%`))),
+          area ? React.createElement("path", { className: "dsh-context-curator-chart-area", d: area }) : null,
+          points.length > 1 ? React.createElement("polyline", { className: "dsh-context-curator-chart-line", points: line }) : null,
+          last ? React.createElement("circle", { className: "dsh-context-curator-chart-dot", cx: last.x, cy: last.y, r: 4 }) : null,
+          eventMarkers.map(marker => {
+            const activity = marker.activity;
+            const title = [formatClock(activity.time_ms), activityLabel(activity.event, t), activityDetail(activity)]
+              .filter(Boolean).join(" · ");
+            return React.createElement("g", {
+              key: `${activity.time_ms}-${activity.event}-${marker.index}`,
+              className: `dsh-context-curator-chart-event is-${eventClassName(activity.event)}`,
+            },
+              React.createElement("title", null, title),
+              React.createElement("line", {
+                x1: marker.x, x2: marker.x, y1: 22, y2: CHART_HEIGHT - CHART_PAD,
+                className: "dsh-context-curator-chart-event-line",
+              }),
+              React.createElement("circle", {
+                cx: marker.x, cy: 22, r: 3.2,
+                className: "dsh-context-curator-chart-event-dot",
+              }));
+          }),
+          xTicks.map((tick, index) => React.createElement("text", {
+            key: `tick-${index}`, x: xForTime(tick), y: CHART_HEIGHT - 9,
+            textAnchor: xTickAnchors[index], className: "dsh-context-curator-chart-axis",
+          }, formatClock(tick)))),
+        React.createElement("p", { className: "dsh-context-curator-chart-hint" }, t("chartHint")),
+        markerEvents.length ? React.createElement("div", { className: "dsh-context-curator-chart-legend" },
+          markerEvents.map(event => React.createElement("span", { key: event, className: "dsh-context-curator-chart-legend-item" },
+            React.createElement("span", { className: `dsh-context-curator-chart-legend-dot is-${eventClassName(event)}` }),
+            activityLabel(event, t)))) : null);
+
+    const logBody = data.error
+      ? React.createElement("div", { className: "dsh-context-curator-empty dsh-context-curator-error" }, `${t("logsError")} ${data.error}`)
+      : !displayActivities.length
+        ? React.createElement("div", { className: "dsh-context-curator-empty" }, data.loading ? t("loading") : (samples.length ? t("logsEmptyRange") : t("logsEmpty")))
+        : React.createElement("div", { className: "dsh-context-curator-log-list" },
+          displayActivities.map((activity, index) => {
+            const detail = activityDetail(activity);
+            return React.createElement("div", { className: "dsh-context-curator-log-row", key: `${activity.time_ms}-${activity.event}-${index}` },
+              React.createElement("div", { className: "dsh-context-curator-log-time" }, formatClock(activity.time_ms)),
+              React.createElement("div", null,
+                React.createElement("div", { className: "dsh-context-curator-log-event" }, activityLabel(activity.event, t)),
+                detail ? React.createElement("div", { className: "dsh-context-curator-log-detail" }, detail) : null));
+          }));
+    const logHint = !data.loading && !data.error
+      ? React.createElement("p", { className: "dsh-context-curator-log-hint" }, t("logsHint"))
+      : null;
     return React.createElement("div", { className: "dsh-context-curator-view" },
       React.createElement("div", { className: "dsh-context-curator-view-head" },
         React.createElement("div", null,
@@ -774,45 +926,16 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
                 onChange: event => setSampleWindow(Number(event.target.value)),
               }, [20, 50, 100, 0].map(value => React.createElement("option", { key: String(value), value: String(value) },
                 value === 0 ? t("chartAll") : String(value))))))),
-        !samples.length
-          ? React.createElement("div", { className: "dsh-context-curator-empty" }, data.loading ? t("loading") : t("chartEmpty"))
-          : React.createElement("svg", {
-            className: "dsh-context-curator-chart", viewBox: `0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`,
-            role: "img", "aria-label": t("chartTitle"),
-          },
-            CHART_GRID.map(value => React.createElement("g", { key: value },
-              React.createElement("line", {
-                x1: CHART_PAD, x2: CHART_WIDTH - CHART_PAD, y1: yFor(value / 100), y2: yFor(value / 100),
-                className: "dsh-context-curator-chart-grid",
-              }),
-              React.createElement("text", {
-                x: CHART_PAD - 7, y: yFor(value / 100) + 3, textAnchor: "end",
-                className: "dsh-context-curator-chart-axis",
-              }, `${value}%`))),
-            area ? React.createElement("path", { className: "dsh-context-curator-chart-area", d: area }) : null,
-            points.length > 1 ? React.createElement("polyline", { className: "dsh-context-curator-chart-line", points: line }) : null,
-            last ? React.createElement("circle", { className: "dsh-context-curator-chart-dot", cx: last.x, cy: last.y, r: 4 }) : null)),
+        chart),
       React.createElement("section", { className: "dsh-context-curator-card" },
         React.createElement("div", { className: "dsh-context-curator-card-head" },
           React.createElement("h3", { className: "dsh-context-curator-section-title" }, t("logsTitle")),
           React.createElement("div", { className: "dsh-context-curator-chart-meta" },
             React.createElement("span", null, t("estimatedCost"), " ",
               React.createElement("strong", null, formatEstimatedCost(data.estimatedCostCny))))),
-        data.error
-          ? React.createElement("div", { className: "dsh-context-curator-empty dsh-context-curator-error" }, `${t("logsError")} ${data.error}`)
-          : !activities.length
-            ? React.createElement("div", { className: "dsh-context-curator-empty" }, data.loading ? t("loading") : t("logsEmpty"))
-            : React.createElement("div", { className: "dsh-context-curator-log-list" },
-              activities.map((activity, index) => {
-                const detail = activityDetail(activity);
-                return React.createElement("div", { className: "dsh-context-curator-log-row", key: `${activity.time_ms}-${index}` },
-                  React.createElement("div", { className: "dsh-context-curator-log-time" }, formatClock(activity.time_ms)),
-                  React.createElement("div", null,
-                    React.createElement("div", { className: "dsh-context-curator-log-event" }, activityLabel(activity.event, t)),
-                    detail ? React.createElement("div", { className: "dsh-context-curator-log-detail" }, detail) : null));
-              }))));
+        logBody,
+        logHint));
   }
-
   function apply(ctx) {
     installStyles();
     const t = ctx.locale.bind(NS);

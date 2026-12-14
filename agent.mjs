@@ -47,7 +47,7 @@ const checkpointText = 'Continue the review using the current packet and validat
 
 /** Execute one review stage in the native Context Curator Agent and its scoped tool loop. */
 export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, window, validate, signal, audit,
-  readOnlyBash, groupInteractions, continuous, resume, onSessionReady, onRepair, onUsage }) {
+  readOnlyBash, groupInteractions, continuous, resume, onSessionReady, onRepair, onUsage, snapshotRules, protocol }) {
   signal.throwIfAborted()
   const modelInfo = await ctx.llm.resolveModelInfo(route.provider, route.model, signal)
   if (modelInfo.context?.contextWindow !== window) {
@@ -57,14 +57,15 @@ export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, 
   if (root && root === dirname(root)) throw new Error('The evaluation workspace must be narrower than the filesystem')
   cwd = root ? await realpath(cwd) : cwd
   if (root) requireInside(root, cwd)
-  const bash = root && readOnlyBash === true ? reviewBash(root, cwd) : undefined
+  const bash = !snapshotRules && root && readOnlyBash === true ? reviewBash(root, cwd) : undefined
+  let transientRetries = 0
   let repairing = false
   let repairStepStarted = false
   let disableTools
   const options = {
     agentOptions: route, signal,
     setup(agentCtx) {
-      agentCtx.tools.restrict({ allow: root ? ['context_history', 'read_image'] : ['context_history'] })
+      agentCtx.tools.restrict({ allow: root && !snapshotRules ? ['context_history', 'read_image'] : ['context_history'] })
       const removeBash = bash && agentCtx.tools.register(bash)
       agentCtx.on('tools/pre-execute', async (_execution, next) => repairing
         ? { kind: 'deny', reason: 'Tools are disabled during Context Curator output correction' }
@@ -77,10 +78,11 @@ export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, 
         return { kind: 'enter', messages }
       }, { prepend: true })
       agentCtx.on('agent/request-error', async (_request, next) => {
-        if (!repairing) return next()
+        // Snapshot reviews own their bounded retry loop; do not nest SDK retries.
+        if (!repairing && !snapshotRules) return next()
       }, { prepend: true })
       let fileTools
-      if (root) {
+      if (root && !snapshotRules) {
         agentCtx.on('tools/execute', async (execution, next) => {
           if (execution.agent?.id === id && ['read', 'read_image'].includes(execution.name)) {
             const path = execution.arguments?.file_path
@@ -128,7 +130,7 @@ export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, 
       instructions += dialogueOffload
     }
     if (stage === 'offload' && packet.instructions_since_analysis) instructions += laterInstructions
-    let prompt = `${instructions}${guidance}\n\nCURATOR_INPUT\n${JSON.stringify(packet)}`
+    let prompt = `${snapshotRules ?? (instructions + guidance)}\n\nCURATOR_INPUT\n${JSON.stringify(protocol?.packet ?? packet)}`
     while (!signal.aborted) {
       let answer
       try {
@@ -138,6 +140,7 @@ export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, 
         if (repairing && !signal.aborted) audit('stage_repair_failed', { stage, problem: 'request_failed', status })
         if (repairing) throw error
         if (!(status === 408 || status === 429 || status >= 500)) throw error
+        if (snapshotRules && ++transientRetries > 2) throw error
         audit('stage_retry', { stage, reason: 'provider_error', status })
         await handle.agent.whenIdle()
         await delay(error.cause.providerRetryAfterMs ?? 250, undefined, { signal })
@@ -146,9 +149,30 @@ export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, 
       const output = answer.problem ? answer : parseReviewOutput(answer.text, stage === 'review')
       let { problem, path } = output
       if (!problem) {
-        const resolved = validate(output.value, (reason, field) => { problem = reason; path = field })
+        const resolved = validate(protocol ? protocol.decode(output.value) : output.value, (reason, field) => { problem = reason; path = field })
         if (resolved) {
           if (output.normalized) audit('stage_output_normalized', { stage, shape: 'flat_review' })
+          const patch = !repairing && protocol?.repair(output.value, resolved)
+          if (patch) {
+            await handle.agent.whenIdle()
+            signal.throwIfAborted()
+            onRepair()
+            repairing = true
+            await disableTools()
+            audit('group_repair_start', { stage })
+            let revised
+            try {
+              const turn = await runTurn(ctx, handle.agent, patch.prompt, signal, true, onUsage)
+              if (!turn.problem) revised = patch.apply(parseReviewOutput(turn.text, false).value)
+            } catch (error) {
+              signal.throwIfAborted()
+              audit('group_repair_error', { stage, name: error.name })
+            }
+            signal.throwIfAborted()
+            const checked = revised && validate(revised, () => {})
+            audit('group_repair_end', { stage, accepted: Boolean(checked) })
+            return checked || resolved
+          }
           return resolved
         }
       }
@@ -167,9 +191,9 @@ export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, 
       onRepair()
       repairing = true
       await disableTools()
-      const outputRules = stage === 'review' ? `${unifiedOutput}\n${exchangeCoverage}`
+      const outputRules = snapshotRules ?? (stage === 'review' ? `${unifiedOutput}\n${exchangeCoverage}`
         : stage === 'offload' ? offloadOutput
-          : groupInteractions ? pluginAnalysisOutput : legacyAnalysisOutput
+          : groupInteractions ? pluginAnalysisOutput : legacyAnalysisOutput)
       const syntaxHint = output.jsonError === 'unexpected_end' || problem === 'truncated_response'
         ? ' The previous JSON ended before it was complete. Check that every object and array closes.' : ''
       prompt = `${stage === 'offload' ? offloadTask : analysisTask}\n\nCURATOR_REPAIR\n`

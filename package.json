@@ -1,7 +1,7 @@
 {
   "name": "dsh-without-waiting-for-compaction",
-  "version": "0.1.1",
-  "description": "DSH Without Waiting for Compaction — Context Curator: proactive context review and offloading for DeepSeek Harness, with composer-level trigger controls.",
+  "version": "0.2.0",
+  "description": "Context Curator for DeepSeek Harness reviews snapshots in the background and offloads complete steps or earlier exchanges.",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -30,6 +30,7 @@
     "index.mjs",
     "agent.mjs",
     "context.mjs",
+    "snapshot.mjs",
     "review.mjs",
     "bash-sandbox.mjs",
     "task-origin.mjs",
@@ -38,7 +39,8 @@
     "cordis.patch.yml",
     "icon.svg",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "docs/"
   ],
   "engines": {
     "node": ">=24",
@@ -80,5 +82,8 @@
   "homepage": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction#readme",
   "bugs": {
     "url": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction/issues"
+  },
+  "scripts": {
+    "test": "node --test"
   }
 }
