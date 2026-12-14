@@ -1,80 +1,84 @@
 {
-    "format":  1,
-    "title":  {
-                  "en":  "Strongterman DSH Plugins",
-                  "zh":  "Strongterman DSH 插件"
-              },
-    "description":  {
-                        "en":  "Plugins for DeepSeek Harness by strongterman-hub.",
-                        "zh":  "由 strongterman-hub 维护的 DeepSeek Harness 插件。"
-                    },
-    "metadata":  {
-                     "categories":  {
-                                        "memory":  {
-                                                       "title":  {
-                                                                     "en":  "Memory",
-                                                                     "zh":  "记忆"
-                                                                 }
-                                                   }
-                                    },
-                     "labels":  {
-
-                                },
-                     "sortKeys":  {
-
-                                  }
-                 },
-    "plugins":  [
-                    {
-                        "name":  "dsh-without-waiting-for-compaction",
-                        "title":  {
-                                      "en":  "DSH Without Waiting for Compaction",
-                                      "zh":  "DSH 不再等待压缩"
-                                  },
-                        "description":  {
-                                            "en":  "Context Curator for DSH — proactive context review and offloading for long DeepSeek Harness sessions, with composer-level trigger controls and a live occupancy/activity view.",
-                                            "zh":  "DSH 上下文管家：为长会话提供主动上下文审查与卸载，支持在输入框旁调整触发策略，并查看上下文占用与运行活动。"
-                                        },
-                        "icon":  "https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compaction/1a0ced169eb84c90ab7ad84c1c0b1a99bc4186c7/icon.svg",
-                        "author":  "strongterman-hub",
-                        "homepage":  "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction",
-                        "repository":  {
-                                           "url":  "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction"
-                                       },
-                        "metadata":  {
-                                         "category":  "memory",
-                                         "keywords":  [
-                                                          "deepseek-harness",
-                                                          "dsh",
-                                                          "dsh-plugin",
-                                                          "without-waiting-for-compaction",
-                                                          "context",
-                                                          "offload",
-                                                          "context-management",
-                                                          "memory",
-                                                          "ai-agent"
-                                                      ],
-                                         "labels":  [
-
-                                                    ],
-                                         "sortKeys":  {
-
-                                                      }
-                                     },
-                        "versions":  [
-                                         {
-                                             "version":  "0.1.1",
-                                             "publishTimestamp":  1796785655,
-                                             "source":  {
-                                                            "type":  "git",
-                                                            "url":  "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction.git",
-                                                            "commit":  "1a0ced169eb84c90ab7ad84c1c0b1a99bc4186c7"
-                                                        },
-                                             "engines":  {
-                                                             "dsh":  "0.2.2-rc.5"
-                                                         }
-                                         }
-                                     ]
-                    }
-                ]
+  "format": 1,
+  "title": {
+    "en": "Strongterman DSH Plugins",
+    "zh": "Strongterman DSH 插件"
+  },
+  "description": {
+    "en": "Plugins for DeepSeek Harness by strongterman-hub.",
+    "zh": "由 strongterman-hub 维护的 DeepSeek Harness 插件。"
+  },
+  "metadata": {
+    "categories": {
+      "memory": {
+        "title": {
+          "en": "Memory",
+          "zh": "记忆"
+        }
+      }
+    },
+    "labels": {},
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "dsh-without-waiting-for-compaction",
+      "title": {
+        "en": "DSH Without Waiting for Compaction",
+        "zh": "DSH 不再等待压缩"
+      },
+      "description": {
+        "en": "Context Curator reviews snapshots in the background and offloads complete steps or earlier exchanges. Adjust triggers and track context usage in DSH.",
+        "zh": "上下文管家在后台独立审查快照，按完整步骤或整段旧对话卸载上下文。可调整触发策略并查看占用趋势与审查记录。"
+      },
+      "icon": "https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compaction/0170682e2c45eee8c49c0c37329911a257b27d3b/icon.svg",
+      "author": "strongterman-hub",
+      "homepage": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction",
+      "repository": {
+        "url": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction"
+      },
+      "metadata": {
+        "category": "memory",
+        "keywords": [
+          "deepseek-harness",
+          "dsh",
+          "dsh-plugin",
+          "without-waiting-for-compaction",
+          "context",
+          "offload",
+          "context-management",
+          "memory",
+          "ai-agent"
+        ],
+        "labels": [],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.0",
+          "publishTimestamp": 1797245199,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction.git",
+            "commit": "0170682e2c45eee8c49c0c37329911a257b27d3b"
+          },
+          "engines": {
+            "dsh": "0.2.2-rc.5"
+          }
+        },
+        {
+          "version": "0.1.1",
+          "publishTimestamp": 1796785655,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction.git",
+            "commit": "1a0ced169eb84c90ab7ad84c1c0b1a99bc4186c7"
+          },
+          "engines": {
+            "dsh": "0.2.2-rc.5"
+          }
+        }
+      ]
+    }
+  ]
 }
