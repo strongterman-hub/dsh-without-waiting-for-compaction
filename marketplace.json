@@ -28,10 +28,10 @@
         "zh": "DSH 不再等待压缩"
       },
       "description": {
-        "en": "Context Curator reviews snapshots in the background and offloads complete steps or earlier exchanges. Adjust triggers and track context usage in DSH.",
-        "zh": "上下文管家在后台独立审查快照，按完整步骤或整段旧对话卸载上下文。可调整触发策略并查看占用趋势与审查记录。"
+        "en": "Context Curator reviews snapshots in the background and offloads complete steps or earlier exchanges. Adjust review triggers, choose whether to write long-term memory and track context usage.",
+        "zh": "上下文管家在后台独立审查快照，按完整步骤或整段旧对话卸载上下文。可调整审查频率、选择是否写入长期记忆，查看占用趋势与审查记录。"
       },
-      "icon": "https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compaction/0170682e2c45eee8c49c0c37329911a257b27d3b/icon.svg",
+      "icon": "https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compaction/e020ed7457737c44d8b44f6df95b21ded2666aa6/icon.svg",
       "author": "strongterman-hub",
       "homepage": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction",
       "repository": {
@@ -54,6 +54,18 @@
         "sortKeys": {}
       },
       "versions": [
+        {
+          "version": "0.2.1",
+          "publishTimestamp": 1797315180,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/strongterman-hub/dsh-without-waiting-for-compaction.git",
+            "commit": "e020ed7457737c44d8b44f6df95b21ded2666aa6"
+          },
+          "engines": {
+            "dsh": "0.2.2-rc.5"
+          }
+        },
         {
           "version": "0.2.0",
           "publishTimestamp": 1797245199,
