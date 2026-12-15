@@ -8,6 +8,8 @@
 
 在 DSH 输入框旁打开 **CC → 写入长期记忆**，也可以在插件配置中设置 `writeLongTermMemory: false`。默认开启，改动从下一次审查生效。
 
+长期记忆索引写在当前会话的工作区内，默认目录是 `.context-curator/`。可以通过 `memoryDirectory` 改成相对工作区的目录，或使用绝对路径。DSH 主目录继续保存审查检查点、调度状态等运行数据。升级后加载旧会话时，已有索引会从原来的全局目录复制到工作区。
+
 关闭后，T 仍会判断当前目标、保留关键证据并卸载无关步骤。审查请求会省去已有记忆标签，模型也无需生成主题、经历和原文关联。需要回看时，可以用 `context_history` 搜索原文和已有记忆。
 
 用 `o200k_base` 对 54 份历史审查回复做离线估算，去掉记忆字段后，结构化回复平均减少约 **604 个 token**，占原回复 JSON 的 **52.2%**。独立快照的审查指令另减少 **247 个输入 token**。
@@ -44,6 +46,10 @@ The composer shows a compact `CC` control with the current policy, for example `
 
 Changes are saved automatically. The **Context Curator** tab shows occupancy and review events over the same time range. Choose Recent 20, 50, 100 or All retained. Diagnostic samples reset when the DSH host restarts.
 
+### Upgrading to 0.3.0
+
+Version 0.3.0 writes long-term memory indexes inside the session workspace, under `.context-curator/` by default. Existing indexes in the global state directory are copied into the workspace when loaded. Set `memoryDirectory` to a relative or absolute path if the workspace is not writable or memory should live elsewhere. Review checkpoints and scheduling state remain in the DSH state directory.
+
 ### Upgrading to 0.2.2
 
 Version 0.2.2 updates the plugin's declared DSH compatibility to DSH `0.3.0-rc.2`. It keeps the 0.2.1 snapshot-review and long-term memory settings; install 0.2.2 and restart DSH. Users still on DSH `0.2.2-rc.5` should remain on plugin 0.2.1.
@@ -79,6 +85,8 @@ Seven tasks passed only with T and two only with DSH, a net gain of five (+5.62 
 ## Data and permissions
 
 The snapshot reviewer has access to `context_history` only. It can read conversation and tool records, including material previously returned by tools. It sends review requests to the configured DSH model provider. These requests incur additional usage. The reviewer cannot run shell commands or change project files.
+
+Long-term memory index snapshots are written into the session workspace (`.context-curator/` by default), so they are project data and should be handled like other files in that workspace. The reviewer itself still cannot change project files.
 
 ## Verify
 

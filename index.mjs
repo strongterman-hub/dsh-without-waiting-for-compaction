@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { runStage } from './agent.mjs'
@@ -51,6 +51,7 @@ export const Config = z.object({
   model: z.string().default('deepseek-flash'),
   maxTokens: z.natural().min(1),
   stateDirectory: z.string(),
+  memoryDirectory: z.string(),
   auditFile: z.string(),
   foregroundBudgetFile: z.string(),
   taskOriginFile: z.string(),
@@ -76,6 +77,13 @@ export function readCapacityTriggerPercent(config = {}) {
   const value = configValue(config.capacityTriggerPercent)
   return Number.isInteger(value) && value >= 1 && value <= 99 ? value : defaultCapacityTriggerPercent
 }
+
+/** Resolve the long-term memory directory inside the session workspace. */
+export function resolveMemoryDirectory(workspace, configured) {
+  if (configured === undefined || configured === null || configured === '') return join(workspace, '.context-curator')
+  return isAbsolute(configured) ? configured : join(workspace, configured)
+}
+
 export const name = 'context-curator'
 export const inject = ['agents', 'compaction', 'fs', 'llm', 'tokenMeter', 'tools', 'workingDirectory',
   'sessionLogDeepSeek', 'deepseekLlmApiExtensions']
@@ -232,7 +240,11 @@ export function apply(ctx, config = {}) {
 
   if (config.stageReadyAtIdle) {
     ctx.on('agent/created', async ({ agent, source, signal }) => {
-      if (source === 'resume' && !reviews.has(agent.id)) await stageIdle(stateFor(agent), signal ?? lifetime.signal)
+      if (source === 'resume' && !reviews.has(agent.id)) {
+        const resumeSignal = signal ?? lifetime.signal
+        const workspace = await ctx.workingDirectory.ensure(agent, resumeSignal)
+        await stageIdle(stateFor(agent, workspace), resumeSignal)
+      }
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = states.get(agent.id)
@@ -242,11 +254,11 @@ export function apply(ctx, config = {}) {
 
   ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next) => {
     if (reviews.has(agent.id)) return next()
-    const state = stateFor(agent)
+    const workspace = await ctx.workingDirectory.ensure(agent, signal)
+    const state = stateFor(agent, workspace)
     const latest = messages.filter(message => message.source.kind === 'user').at(-1)
     state.goal = latest?.id ?? state.goal
     state.turn = turn
-    const workspace = await ctx.workingDirectory.ensure(agent, signal)
     state.cwd = reviewDirectory(config.taskOriginFile, workspace)
     if (state.recovery && !state.active) resumeReview(state)
     let before = await measure(ctx, state, signal)
@@ -353,11 +365,13 @@ export function apply(ctx, config = {}) {
     }
   })
 
-  function stateFor(agent) {
+  function stateFor(agent, workspace = ctx.workingDirectory.get(agent.session)) {
     const existing = states.get(agent.id)
     if (existing?.agent.session === agent.session) return existing
     const path = join(directory, `${digest(String(agent.id))}.json`)
-    const { store, saved } = openState(path, snapshotMode)
+    const { store, saved } = openState(path, snapshotMode, {
+      indexDirectory: resolveMemoryDirectory(workspace, config.memoryDirectory),
+    })
     if (saved && (snapshotMode ? saved.snapshotVersion !== 1 : saved.snapshotVersion !== undefined)) {
       throw new Error('Review mode mismatch: use a separate foreground session')
     }
@@ -731,10 +745,10 @@ function syncParent(path) {
   try { fsyncSync(fd) } finally { closeSync(fd) }
 }
 
-export function openState(path, snapshotMode) {
+export function openState(path, snapshotMode, options = {}) {
   // Preserve the v0.1 checkpoint for rollback. Only committed evidence and
   // scheduling state transfer. Never replay a pending edit in another protocol.
-  const store = new CuratorStore(snapshotMode ? path + '.snapshot-v1' : path)
+  const store = new CuratorStore(snapshotMode ? path + '.snapshot-v1' : path, options)
   let saved = store.load()
   if (snapshotMode && !saved) {
     const previous = new CuratorStore(path).load()
@@ -752,15 +766,39 @@ export class CuratorStore {
   #review
   #obsolete = new Set()
 
-  constructor(path) {
+  constructor(path, { indexDirectory = dirname(path) } = {}) {
     this.path = path
+    this.indexDirectory = indexDirectory
+  }
+
+  #indexPath(hash) {
+    return join(this.indexDirectory, `${basename(this.path)}.index-${hash}`)
   }
 
   #read(kind, hash) {
     if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid Curator snapshot digest')
-    const file = `${this.path}.${kind}-${hash}`
-    const bytes = readFileSync(file)
+    const file = kind === 'index' ? this.#indexPath(hash) : `${this.path}.${kind}-${hash}`
+    let bytes
+    let legacy
+    try {
+      bytes = readFileSync(file)
+    } catch (error) {
+      if (kind !== 'index' || error.code !== 'ENOENT') throw error
+      legacy = `${this.path}.index-${hash}`
+      try {
+        bytes = readFileSync(legacy)
+      } catch (legacyError) {
+        if (legacyError.code === 'ENOENT') throw error
+        throw legacyError
+      }
+    }
     if (digest(bytes) !== hash) throw new Error(`Corrupt Curator ${kind} snapshot`)
+    if (legacy && this.indexDirectory !== dirname(this.path)) {
+      mkdirSync(this.indexDirectory, { recursive: true, mode: 0o700 })
+      publishFile(file, bytes, true)
+      // Keep the old location as a migration fallback for older releases.
+      this.#obsolete.delete(legacy)
+    }
     return { file, hash, value: JSON.parse(bytes) }
   }
 
@@ -771,9 +809,18 @@ export class CuratorStore {
     }
     // Only reclaim our own abandoned artifacts, and only after the next commit.
     const prefix = basename(this.path) + '.'
-    for (const name of readdirSync(dirname(this.path))) {
-      if (name.startsWith(prefix) && /^(?:(?:index|review)-[a-f0-9]{64}(?:\.[a-f0-9-]{36}\.tmp)?|[a-f0-9-]{36}\.tmp)$/.test(name.slice(prefix.length))) {
-        this.#obsolete.add(join(dirname(this.path), name))
+    for (const directory of new Set([dirname(this.path), this.indexDirectory])) {
+      let names
+      try {
+        names = readdirSync(directory)
+      } catch (error) {
+        if (error.code === 'ENOENT') continue
+        throw error
+      }
+      for (const name of names) {
+        if (name.startsWith(prefix) && /^(?:(?:index|review)-[a-f0-9]{64}(?:\.[a-f0-9-]{36}\.tmp)?|[a-f0-9-]{36}\.tmp)$/.test(name.slice(prefix.length))) {
+          this.#obsolete.add(join(directory, name))
+        }
       }
     }
     if (saved?.storeVersion === undefined) return saved // Original inline checkpoint.
@@ -793,7 +840,8 @@ export class CuratorStore {
   #snapshot(kind, value) {
     const text = JSON.stringify(value)
     const hash = digest(text)
-    const file = `${this.path}.${kind}-${hash}`
+    const file = kind === 'index' ? this.#indexPath(hash) : `${this.path}.${kind}-${hash}`
+    if (kind === 'index') mkdirSync(this.indexDirectory, { recursive: true, mode: 0o700 })
     publishFile(file, text, true)
     this.#obsolete.add(file)
     return { file, hash, value }
@@ -811,7 +859,10 @@ export class CuratorStore {
         ? this.#review : this.#snapshot('review', { dialogue, evidence, records, view })
     }
     const changed = nextIndex !== this.#index || nextReview !== this.#review
-    if (changed) syncParent(this.path)
+    if (changed) {
+      syncParent(this.path)
+      if (this.indexDirectory !== dirname(this.path)) syncParent(join(this.indexDirectory, basename(this.path)))
+    }
     publishFile(this.path, JSON.stringify({
       ...state, storeVersion: 2, indexHash: nextIndex.hash, reviewHash: nextReview?.hash,
     }), changed)

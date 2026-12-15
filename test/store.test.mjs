@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { CuratorStore, openState } from '../index.mjs'
+import { CuratorStore, openState, resolveMemoryDirectory } from '../index.mjs'
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'curator-checkpoint-'))
@@ -109,4 +109,42 @@ test('snapshot upgrade retains committed evidence and leaves legacy in-flight de
   store.save(saved)
   assert.deepEqual(openState(path, true).saved, saved)
   assert.deepEqual(openState(path, false).saved, state)
+})
+
+test('long-term memory index snapshots live inside the session workspace', t => {
+  const { dir, path, state } = fixture(t)
+  const memoryDirectory = join(dir, 'workspace', '.context-curator')
+  state.index.themes.release = { name: 'Release', scope: 'QA' }
+  const store = new CuratorStore(path, { indexDirectory: memoryDirectory })
+  store.save(state)
+  const manifest = JSON.parse(readFileSync(path))
+  const indexPath = join(memoryDirectory, `main.json.index-${manifest.indexHash}`)
+  assert.ok(existsSync(indexPath))
+  assert.deepEqual(JSON.parse(readFileSync(indexPath)), state.index)
+  assert.equal(readdirSync(dir).some(name => name.includes('.index-')), false)
+  assert.deepEqual(new CuratorStore(path, { indexDirectory: memoryDirectory }).load(), state)
+})
+
+test('legacy state directory index is copied to the workspace on load', t => {
+  const { dir, path, state } = fixture(t)
+  state.index.experiences.release = { object: 'event', outcome: 'shipped' }
+  new CuratorStore(path).save(state)
+  const manifest = JSON.parse(readFileSync(path))
+  const legacyIndex = join(dir, `main.json.index-${manifest.indexHash}`)
+  assert.ok(existsSync(legacyIndex))
+  const memoryDirectory = join(dir, 'workspace', '.context-curator')
+  const { store, saved } = openState(path, false, { indexDirectory: memoryDirectory })
+  assert.deepEqual(saved.index, state.index)
+  assert.ok(existsSync(join(memoryDirectory, `main.json.index-${manifest.indexHash}`)))
+  store.save(saved)
+  assert.ok(existsSync(legacyIndex))
+  assert.deepEqual(new CuratorStore(path, { indexDirectory: memoryDirectory }).load(), state)
+})
+
+test('memory directory defaults to the workspace and accepts relative or absolute overrides', t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'curator-workspace-'))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
+  assert.equal(resolveMemoryDirectory(workspace), join(workspace, '.context-curator'))
+  assert.equal(resolveMemoryDirectory(workspace, 'memory'), join(workspace, 'memory'))
+  assert.equal(resolveMemoryDirectory(workspace, join(workspace, 'shared')), join(workspace, 'shared'))
 })
