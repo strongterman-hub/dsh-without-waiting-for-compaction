@@ -7,8 +7,8 @@ import z from '@deepseek-ai/schemastery'
 import { createUserMessage, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { runStage } from './agent.mjs'
 import { reviewDirectory } from './task-origin.mjs'
-import { captureContext, historyContext, OFFLOAD_MARKER, registerHistory, stillVisible } from './context.mjs'
-import { hasSteps, matchesSnapshot, snapshotData, snapshotInput, snapshotProtocol, snapshotRules, validateSnapshot } from './snapshot.mjs'
+import { captureContext, historyContext, OFFLOAD_MARKER, readSource, registerHistory, stillVisible } from './context.mjs'
+import { hasSteps, matchesSnapshot, snapshotData, snapshotInput, snapshotProtocol, snapshotInstructions, validateSnapshot } from './snapshot.mjs'
 import {
   analysisInput, emptyIndex, indexedExperiences, indexingCandidates, ReviewSchedule, triggerPacket, validateAnalysis, validatePlan,
   validatePlanShape,
@@ -36,7 +36,7 @@ function hostRequestCheck() {
 }
 const isForegroundRequest = hostRequestCheck()
 
-/** Plugin configuration. The two trigger fields are editable while the plugin stays mounted. */
+/** Plugin configuration. Triggers and memory writes are editable while the plugin stays mounted. */
 export const Config = z.object({
   enabled: z.boolean().default(true),
   snapshotReview: z.boolean().default(false),
@@ -55,6 +55,7 @@ export const Config = z.object({
   foregroundBudgetFile: z.string(),
   taskOriginFile: z.string(),
   reviewWorkspace: z.string(),
+  writeLongTermMemory: z.boolean().default(true).volatile(),
   exposureThreshold: z.number().min(0.001).max(1000).default(defaultExposureThreshold).volatile(),
   capacityTriggerPercent: z.natural().min(1).max(99).default(defaultCapacityTriggerPercent).volatile(),
 })
@@ -101,6 +102,7 @@ const recordSample = (sessionId, sample) => {
 export function apply(ctx, config = {}) {
   const enabled = config.enabled !== false
   const snapshotMode = config.snapshotReview === true
+  const memoryEnabled = () => configValue(config.writeLongTermMemory) !== false
   const continuous = !snapshotMode && config.continuousReview === true
   const route = {
     provider: config.provider ?? 'deepseek-official', model: config.model ?? 'deepseek-flash', reasoningEffort: 'max',
@@ -199,6 +201,7 @@ export function apply(ctx, config = {}) {
           now: Date.now(),
           session_id: sessionId,
           policy: {
+            write_long_term_memory: memoryEnabled(),
             exposure_threshold: readExposureThreshold(config),
             capacity_trigger_percent: readCapacityTriggerPercent(config),
           },
@@ -210,14 +213,13 @@ export function apply(ctx, config = {}) {
       },
     }), 'context-curator: status route')
   })
-  if (continuous || snapshotMode) {
-    const reviewPrefix = snapshotMode ? 'context-curator-snapshot-' : continuousSessionPrefix
-    ctx.sessionLogDeepSeek.registerExclusion(({ sessionId }) => sessionId.startsWith(reviewPrefix))
-    if (config.relayReviewSession === true) {
-      ctx.deepseekLlmApiExtensions.register('dsh_context_curator_review_session', {
-        prepare: ({ sessionId }) => sessionId?.startsWith(reviewPrefix) ? { value: sessionId } : undefined,
-      })
-    }
+  const isReview = sessionId => sessionId?.startsWith('context-curator-snapshot-')
+    || (continuous && sessionId?.startsWith(continuousSessionPrefix))
+  ctx.sessionLogDeepSeek.registerExclusion(({ sessionId }) => isReview(sessionId))
+  if (config.relayReviewSession === true) {
+    ctx.deepseekLlmApiExtensions.register('dsh_context_curator_review_session', {
+      prepare: ({ sessionId }) => isReview(sessionId) ? { value: sessionId } : undefined,
+    })
   }
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   ctx.on('dispose', () => lifetime.abort(new Error('The DSH host is closing')))
@@ -225,7 +227,7 @@ export function apply(ctx, config = {}) {
     const exposureThreshold = readExposureThreshold(config)
     const capacityTriggerPercent = readCapacityTriggerPercent(config)
     for (const state of states.values()) state.schedule.setPolicy(exposureThreshold, capacityTriggerPercent)
-    audit('policy_updated', { exposure_threshold: exposureThreshold, capacity_trigger_percent: capacityTriggerPercent })
+    audit('policy_updated', { write_long_term_memory: memoryEnabled(), exposure_threshold: exposureThreshold, capacity_trigger_percent: capacityTriggerPercent })
   })
 
   if (config.stageReadyAtIdle) {
@@ -317,7 +319,7 @@ export function apply(ctx, config = {}) {
         let trigger = state.schedule.eligible(observation, true)
         let history
         if (trigger.occupancy * 100 < trigger.capacityTriggerPercent && trigger.reasons.includes('interaction_exposure')) {
-          history = snapshotMode ? hasSteps(state.agent.session, state.goal) : reviewableHistory(state.agent.session, state.goal)
+          history = snapshotMode || !memoryEnabled() ? hasSteps(state.agent.session, state.goal) : reviewableHistory(state.agent.session, state.goal)
           if (!history) trigger = state.schedule.eligible(observation, false)
         }
         if (recheck) {
@@ -380,7 +382,7 @@ export function apply(ctx, config = {}) {
 
   function recheckQueuedExposure(state, prepared, observation) {
     // Do not rewrite the integral of the already observed requests.
-    if (snapshotMode) return
+    if (snapshotMode || !memoryEnabled()) return
     const pending = state.pending
     const queued = pending?.exposure
     if (queued?.job !== prepared.job || !pendingContinues(state, pending)
@@ -393,8 +395,11 @@ export function apply(ctx, config = {}) {
   }
 
   function startReview(state, measurement, trigger, { pendingMessages = [], groupedSnapshot } = {}) {
-    if (snapshotMode) {
+    // An independent snapshot never inherits indexing instructions from a continuous reviewer.
+    const writeLongTermMemory = memoryEnabled()
+    if (snapshotMode || !writeLongTermMemory) {
       const job = {
+        writeLongTermMemory,
         id: randomUUID(), cwd: state.cwd, goal: state.goal, window: measurement.window,
         trigger: triggerPacket(measurement, trigger),
         ...snapshotData(state.agent.session, state.goal, pendingMessages),
@@ -437,7 +442,7 @@ export function apply(ctx, config = {}) {
     jobSessions.set(job.id, state.agent.id)
     const active = { data: job }
     state.active = active
-    active.done = (snapshotMode ? runSnapshot(state, job) : runReview(state, job)).catch(error => {
+    active.done = (job.snapshotVersion === 1 ? runSnapshot(state, job) : runReview(state, job)).catch(error => {
       if (lifetime.signal.aborted) return
       audit('terminal_failure', { job: job.id, name: error.name, message: error.message })
       state.recovery = undefined
@@ -450,26 +455,28 @@ export function apply(ctx, config = {}) {
     const session = state.agent.session
     const { records, packet, view, job: expanded } = snapshotInput(job, session, state.index)
     const id = 'context-curator-snapshot-' + randomUUID()
-    const protocol = snapshotProtocol(packet)
+    const writeLongTermMemory = job.writeLongTermMemory !== false
+    const protocol = snapshotProtocol(packet, writeLongTermMemory)
     reviews.set(id, { records, view, session, through: job.through, lazyHistory: true, index: state.index, protocol })
     audit('stage_start', { job: job.id, stage: 'review', review_session: id, cwd: job.cwd, snapshot_version: 1 })
     try {
       const result = await runStage(ctx, {
         id, route, cwd: job.cwd, workspace: config.reviewWorkspace, stage: 'review',
-        packet, window: job.window, signal: lifetime.signal, snapshotRules, protocol,
+        packet, window: job.window, signal: lifetime.signal, protocol, writeLongTermMemory,
+        snapshotRules: snapshotInstructions(writeLongTermMemory),
         validate: (value, reject) => validateSnapshot(value, expanded, state.index, view, reject),
         onRepair() { job.repairStage = 'review'; persist(state) },
         audit: (event, data) => audit(event, { job: job.id, ...data }),
         onUsage: usage => recordUsage(state.agent.id, usage),
       })
       lifetime.signal.throwIfAborted()
-      state.index = result.index
-      state.ready = { job: job.id, units: result.selected, goal: job.goal, direct: true }
+      if (writeLongTermMemory) state.index = result.index
+      state.ready = { job: job.id, units: result.selected, goal: job.goal, direct: true, writeLongTermMemory }
       state.recovery = undefined
       state.reviewedThrough = job.through
       persist(state)
       audit('stage_validated', { job: job.id, stage: 'review' })
-      audit('index_committed', { job: job.id, through: job.through, experiences: Object.keys(state.index.experiences).length })
+      if (writeLongTermMemory) audit('index_committed', { job: job.id, through: job.through, experiences: Object.keys(state.index.experiences).length })
       for (const detail of result.retained) audit('offload_candidate_retained', { job: job.id, ...detail })
       audit('review_completed', { job: job.id, targets: result.selected.map(unit => unit.ref),
         decisions: result.selected.map(({ ref, decision }) => ({ ref, ...decision })), subgoal: result.subgoal })
@@ -656,6 +663,7 @@ export function apply(ctx, config = {}) {
     const ready = state.ready
     if (!ready) return
     state.ready = undefined
+    const snapshotEdit = snapshotMode || ready.writeLongTermMemory === false
     const session = state.agent.session
     const replacements = []
     const removedIds = []
@@ -665,10 +673,11 @@ export function apply(ctx, config = {}) {
     if (updates) {
       for (const unit of ready.units) {
         const spans = unit.spans ?? [unit.seqs]
-        if (!(snapshotMode ? matchesSnapshot(session, unit) : spans.every(seqs => stillVisible(session, seqs)))
-          || !unit.sources.every(source => indexedExperiences([source], state.index).length)) {
+        if (!(snapshotEdit ? matchesSnapshot(session, unit) : spans.every(seqs => stillVisible(session, seqs)))
+          || !unit.sources.every(source => ready.writeLongTermMemory === false
+            ? readSource(session, session.seq, source) : indexedExperiences([source], state.index).length)) {
           retained.source_unavailable += 1
-          if (snapshotMode) audit('offload_candidate_retained', { job: ready.job, session: state.agent.id, ref: unit.ref, reason: 'integrity' })
+          if (snapshotEdit) audit('offload_candidate_retained', { job: ready.job, session: state.agent.id, ref: unit.ref, reason: 'integrity' })
           continue
         }
         for (const seqs of spans) {
@@ -687,7 +696,7 @@ export function apply(ctx, config = {}) {
           const event = session.eventAt(seq)
           if (event?.type === 'assistant/message' || event?.type === 'user/message') messages.add(seq)
         }
-        if (snapshotMode) audit('offload_applied', { job: ready.job, session: state.agent.id, ref: unit.ref, kind: unit.kind, spans: spans.length })
+        if (snapshotEdit) audit('offload_applied', { job: ready.job, session: state.agent.id, ref: unit.ref, kind: unit.kind, spans: spans.length })
       }
     } else {
       retained.instructions_unverified = ready.units.length

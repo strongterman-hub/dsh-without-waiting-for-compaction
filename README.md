@@ -4,13 +4,21 @@
 
 **在同一个会话里连续做完 89 道题，通过率已接近每题新开窗口的水平。** 在 Terminal-Bench 2.1 上，DSH + T 通过了 **79/89（88.76%）**，比原生 DSH 的 74/89（83.15%）多通过 5 题。[DeepSeek 官方 DSH Minimal 成绩](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash#performance-across-agent-scaffolds-deepswe-v11-and-terminal-bench-21-max-reasoning-effort)为 **90.6%**，与 DSH + T 相差 **1.84 个百分点**。
 
+## 按需写入长期记忆
+
+在 DSH 输入框旁打开 **CC → 写入长期记忆**，也可以在插件配置中设置 `writeLongTermMemory: false`。默认开启，改动从下一次审查生效。
+
+关闭后，T 仍会判断当前目标、保留关键证据并卸载无关步骤。审查请求会省去已有记忆标签，模型也无需生成主题、经历和原文关联。需要回看时，可以用 `context_history` 搜索原文和已有记忆。
+
+用 `o200k_base` 对 54 份历史审查回复做离线估算，去掉记忆字段后，结构化回复平均减少约 **604 个 token**，占原回复 JSON 的 **52.2%**。独立快照的审查指令另减少 **247 个输入 token**。
+
 ## How it works
 
 Each review starts in a separate DSH session. T reads a snapshot of the foreground conversation, identifies the current goal and groups completed steps by subgoal and approach. A step includes a reply and all its tool calls and outputs.
 
 - T can offload an earlier exchange or a completed step, including a step from a closed group in the current exchange. It keeps the current instruction, goal evidence, newest complete step and final group.
-- The plugin checks the original records, tool pairs and index coverage before applying each edit. It preserves messages that arrived during review. No summary, reminder or retrieval reference is inserted into the model input.
-- The main agent can use `context_history` to search indexed experiences and read the original records. Native DSH compaction remains available if a review leaves the input above the threshold.
+- The plugin checks original records and tool pairs before applying each edit. When memory writes are on, it also verifies index coverage. It preserves messages that arrived during review. No summary, reminder or retrieval reference is inserted into the model input.
+- The main agent can use `context_history` to search the original records and indexed experiences. Native DSH compaction remains available if a review leaves the input above the threshold.
 
 The [Windows gateway for Codex](https://github.com/strongterman-hub/codex-without-waiting-for-compaction) uses the same review protocol.
 
@@ -32,18 +40,19 @@ The composer shows a compact `CC` control with the current policy, for example `
 
 - **Interaction accumulation trigger**: defaults to `7.2`, with stops at `4.8`, `7.2` and `9.6`.
 - **Capacity trigger**: defaults to `30%`, with stops at `20%`, `30%` and `50%`.
+- **Write long-term memory** is on by default. Turn it off to skip memory generation starting with the next review. T still checks the original journal and offloads complete steps. Custom profiles use an independent snapshot for reviews while writes are off.
 
 Changes are saved automatically. The **Context Curator** tab shows occupancy and review events over the same time range. Choose Recent 20, 50, 100 or All retained. Diagnostic samples reset when the DSH host restarts.
 
-### Upgrading from 0.1
+### Upgrading to 0.2.1
 
-Refresh the market index, install version 0.2.0 and restart DSH. The bundle enables `snapshotReview` and `stageReadyAtIdle`. If you maintain your own profile patch, use the [bundled settings](cordis.patch.yml). On first use the plugin carries forward committed index entries, the goal and the review schedule. It keeps the old checkpoint separate and discards outstanding edit proposals from the old protocol.
+Refresh the market index, install version 0.2.1 and restart DSH. The bundle enables `snapshotReview` and `stageReadyAtIdle`. If you maintain your own profile patch, use the [bundled settings](cordis.patch.yml). When upgrading from 0.1, the plugin carries forward committed index entries, the goal and the review schedule. It keeps the old checkpoint separate and discards outstanding edit proposals from the old protocol.
 
 ## Terminal-Bench 2.1
 
 **DSH + T passed 79 of 89 tasks in one continuous session (88.76%), within 1.84 percentage points of [DeepSeek’s official DSH Minimal result of 90.6%](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash#performance-across-agent-scaffolds-deepswe-v11-and-terminal-bench-21-max-reasoning-effort).**
 
-Both runs used DSH `0.2.2-rc.5` with the `sdk-minimal` profile, [DeepSeek-V4.1-Flash-1017](https://api-docs.deepseek.com/quick_start/pricing/) at `max` and native compaction enabled. Each run used the same [89 tasks](https://www.tbench.ai/news/terminal-bench-2-1) in the same order, with a fresh container for each task and one continuous conversation. The T run used `snapshot-v1` with a 30% initial watermark and 7.2 cumulative exposure.
+Both runs used DSH `0.2.2-rc.5` with the `sdk-minimal` profile, [DeepSeek-V4.1-Flash-1017](https://api-docs.deepseek.com/quick_start/pricing/) at `max` and native compaction enabled. Each run used the same [89 tasks](https://www.tbench.ai/news/terminal-bench-2-1) in the same order, with a fresh container for each task and one continuous conversation. The T run used `snapshot-v1` with long-term memory writes enabled, a 30% initial watermark and 7.2 cumulative exposure.
 
 | Metric | DSH | DSH + T |
 | --- | ---: | ---: |

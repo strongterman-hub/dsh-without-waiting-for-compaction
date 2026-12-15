@@ -12,13 +12,15 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
 
   const en = {
     title: "Context Curator policy",
-    subtitle: "Adjust how often Context Curator triggers context review and offload.",
+    subtitle: "Choose when to review context and whether to write long-term memory.",
     triggerAria: "Open Context Curator policy",
     exposureLabel: "Interaction accumulation trigger",
     exposureHelp: "Adds each request's context occupancy. A review starts when the total reaches this value. The default 7.2 is about 24 requests at 30% occupancy.",
     capacityLabel: "Capacity trigger",
     capacityHelp: "A review starts when context occupancy first reaches this percentage. Later watermarks rise by 10 percentage points.",
     close: "Close",
+    memoryLabel: "Write long-term memory",
+    memoryNote: "Turn off to skip new memory entries from the next review. Offloading, originals and existing memories stay available.",
     saveFailed: "The host did not accept these values. Try again.",
     invalidExposure: "Enter a positive number.",
     invalidCapacity: "Enter a whole number from 1 to 99.",
@@ -60,13 +62,15 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
   };
   const zh = {
     title: "上下文管家策略",
-    subtitle: "调整上下文管家触发上下文审查和卸载的频率。",
+    subtitle: "调整审查和卸载的频率，选择是否写入长期记忆。",
     triggerAria: "打开上下文管家策略",
     exposureLabel: "交互积累触发点",
     exposureHelp: "按每次请求的上下文占用累加计算，达到该值时触发一次上下文审查。默认 7.2，约等于在 30% 占用下经过 24 次请求。",
     capacityLabel: "容量触发点",
     capacityHelp: "当前上下文占用首次达到该百分比时触发审查；后续水位按 10 个百分点递增。",
     close: "关闭",
+    memoryLabel: "写入长期记忆",
+    memoryNote: "关闭后，从下次审查起跳过长期记忆写入。上下文照常卸载，原文和已有记忆仍可查。",
     saveFailed: "宿主未接受这些设置，请重试。",
     invalidExposure: "请输入大于 0 的数字。",
     invalidCapacity: "请输入 1–99 的整数。",
@@ -193,6 +197,8 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     .dsh-context-curator-policy-input:disabled { opacity: .55; }
     .dsh-context-curator-policy-unit { color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
     .dsh-context-curator-policy-error { margin: 10px 0 0; color: var(--dsw-alias-state-error-primary, #c62828); font-size: 12px; }
+    .dsh-context-curator-memory { display: flex; gap: 7px; align-items: center; margin-top: 15px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .dsh-context-curator-memory input { margin: 0; accent-color: var(--dsw-alias-brand-primary, #5166db); }
     .dsh-context-curator-policy-note { margin: 10px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
     .dsh-context-curator-view {
       box-sizing: border-box; height: 100%; overflow: auto; padding: 20px 22px 28px;
@@ -376,6 +382,7 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     const getSnapshot = React.useCallback(() => policyForm.getSnapshot(), [policyForm]);
     const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
     const savedValues = valueOf(snapshot);
+    const [savingMemory, setSavingMemory] = React.useState(false);
     const [open, setOpen] = React.useState(false);
     const [draft, setDraft] = React.useState({ exposure: String(savedValues.exposure), capacity: String(savedValues.capacity) });
     const [dirty, setDirty] = React.useState(false);
@@ -590,6 +597,25 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
                 onKeyDown: event => { if (event.key === "Enter") { event.preventDefault(); commitInput(); } },
               }),
               React.createElement("span", { className: "dsh-context-curator-policy-unit", "aria-hidden": "true" }, "%")))),
+        React.createElement("label", { className: "dsh-context-curator-memory" },
+          React.createElement("input", {
+            type: "checkbox", checked: snapshot.value?.writeLongTermMemory !== false,
+            disabled: !snapshot.writable || savingMemory,
+            onChange: async event => {
+              const value = event.target.checked;
+              setSavingMemory(true);
+              setError("");
+              try {
+                const accepted = await policyForm.mutate([{ op: "set", path: ["writeLongTermMemory"], value }]);
+                if (!accepted) setError(t("saveFailed"));
+              } catch {
+                setError(t("saveFailed"));
+              } finally {
+                setSavingMemory(false);
+              }
+            },
+          }), t("memoryLabel")),
+        React.createElement("p", { className: "dsh-context-curator-policy-note" }, t("memoryNote")),
         !snapshot.writable
           ? React.createElement("p", { className: "dsh-context-curator-policy-note" }, t("readOnly"))
           : error ? React.createElement("p", { className: "dsh-context-curator-policy-error", role: "alert" }, error) : null),

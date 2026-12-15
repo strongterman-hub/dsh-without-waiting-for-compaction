@@ -4,6 +4,7 @@ import { realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { reviewBash } from './bash-sandbox.mjs'
+import { reviewTask } from './snapshot.mjs'
 import { parseReviewOutput } from './review.mjs'
 
 const readOnlyFiles = {
@@ -32,7 +33,7 @@ const unifiedReview = `Use the goal and experience assignments you make in this 
 ${exchangeCoverage}
 Use the dialogue and existing experience descriptions first. Prefer targeted context_history lookups and short reads of known files when missing evidence could change the decision. If a search is necessary, limit its scope and output to the evidence at issue. The review is about the relevance of conversations. Do not independently verify whether the foreground Agent completed its work or investigate how to solve the current task.
 ${unifiedOutput}`
-const analysisTask = 'Analyze the foreground Agent\'s current goal and index its context.'
+const analysisTask = reviewTask(true)
 const offloadTask = "Propose which parts of the foreground Agent's working view to keep or offload."
 const offloadOutput = 'Return exactly these four keys: {"keep_refs":[],"offload_refs":[],"uncertain_refs":[],"reason":"Retain the current view."}. Use exact working_view refs in the lists. If an offload cannot be validated, return a keep-all result.'
 
@@ -47,7 +48,7 @@ const checkpointText = 'Continue the review using the current packet and validat
 
 /** Execute one review stage in the native Context Curator Agent and its scoped tool loop. */
 export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, window, validate, signal, audit,
-  readOnlyBash, groupInteractions, continuous, resume, onSessionReady, onRepair, onUsage, snapshotRules, protocol }) {
+  readOnlyBash, groupInteractions, continuous, resume, onSessionReady, onRepair, onUsage, snapshotRules, protocol, writeLongTermMemory = true }) {
   signal.throwIfAborted()
   const modelInfo = await ctx.llm.resolveModelInfo(route.provider, route.model, signal)
   if (modelInfo.context?.contextWindow !== window) {
@@ -146,7 +147,7 @@ export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, 
         await delay(error.cause.providerRetryAfterMs ?? 250, undefined, { signal })
         continue
       }
-      const output = answer.problem ? answer : parseReviewOutput(answer.text, stage === 'review')
+      const output = answer.problem ? answer : parseReviewOutput(answer.text, stage === 'review', writeLongTermMemory)
       let { problem, path } = output
       if (!problem) {
         const resolved = validate(protocol ? protocol.decode(output.value) : output.value, (reason, field) => { problem = reason; path = field })
@@ -196,7 +197,7 @@ export async function runStage(ctx, { id, cwd, workspace, route, stage, packet, 
           : groupInteractions ? pluginAnalysisOutput : legacyAnalysisOutput)
       const syntaxHint = output.jsonError === 'unexpected_end' || problem === 'truncated_response'
         ? ' The previous JSON ended before it was complete. Check that every object and array closes.' : ''
-      prompt = `${stage === 'offload' ? offloadTask : analysisTask}\n\nCURATOR_REPAIR\n`
+      prompt = `${stage === 'offload' ? offloadTask : reviewTask(writeLongTermMemory)}\n\nCURATOR_REPAIR\n`
         + `The previous response failed validation (${problem}${path ? ` at ${path}` : ''}).${syntaxHint} Build a fresh JSON object from the evidence already in this conversation. Verify the keys and references before sending the object.\n\n${outputRules}`
     }
     signal.throwIfAborted()

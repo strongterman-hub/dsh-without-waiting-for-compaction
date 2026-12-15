@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { snapshotProtocol, captureSteps, hasSteps, matchesSnapshot, snapshotData, snapshotInput, validateSnapshot } from '../snapshot.mjs'
+import { snapshotInstructions, snapshotProtocol, captureSteps, hasSteps, matchesSnapshot, snapshotData, snapshotInput, validateSnapshot } from '../snapshot.mjs'
 import { lookup, historyContext } from '../context.mjs'
-import { emptyIndex, ReviewSchedule } from '../review.mjs'
+import { emptyIndex, parseReviewOutput, ReviewSchedule } from '../review.mjs'
 
 const txt = text => ({ type: 'text', text })
 const user = (id, kind = 'user') => ({ type: 'user/message',
@@ -216,4 +216,46 @@ test('arbitrary journal gaps, offsets and tool fan-out never change step identit
     assert.deepEqual(values.offload.items.map(x=>x.ref),refs)
     assert.deepEqual(packet,before)
   }
+})
+
+test('offload-only review omits memory, ignores unsolicited updates and preserves existing entries', () => {
+  const session = sample()
+  const prior = validate(proposal()).index
+  const frozen = structuredClone(prior)
+  const job = { ...snapshotData(session, 'now'), writeLongTermMemory: false }
+  const state = open(session, prior, JSON.parse(JSON.stringify(job)))
+  const protocol = snapshotProtocol(state.packet, false)
+  assert.ok(!('assignments' in protocol.packet) && !('labels' in protocol.packet))
+  assert.doesNotMatch(snapshotInstructions(false), /index|theme|experience/i)
+  assert.match(snapshotInstructions(), /index_updates/)
+  const p = proposal(3)
+  const raw = JSON.stringify({ current_goal: p.analysis.current_goal, offload: p.offload })
+  assert.equal(parseReviewOutput(raw, true).problem, 'invalid_review_shape')
+  assert.equal(validate(parseReviewOutput(raw, true, false).value, state, prior).selected.length, 1)
+  p.analysis.index_updates.experiences[0].object = 'unsolicited'
+  assert.equal(validate(p, state, prior).index, prior)
+  assert.deepEqual(prior, frozen)
+  assert.deepEqual(open(session, prior).packet.assignments['source:0'], prior.associations['source:0'])
+})
+
+test('without writes, source integrity, goal evidence and open groups still gate offload', () => {
+  const session = sample()
+  const state = open(session, emptyIndex(), { ...snapshotData(session, 'now'), writeLongTermMemory: false })
+  const p = proposal(3, 5, 6)
+  delete p.analysis.index_updates
+  const result = validate(p, state)
+  assert.deepEqual(result.selected.map(unit => unit.ref), ['view:3'])
+  assert.deepEqual(result.retained.map(item => item.reason), ['open_or_invalid_group', 'protected_view_target'])
+  assert.deepEqual(result.index, emptyIndex())
+  assert.equal(matchesSnapshot(session, result.selected[0]), true)
+  session.eventAt(4).data.message.content = [txt('rewritten')]
+  assert.equal(matchesSnapshot(session, result.selected[0]), false)
+  p.analysis.current_goal.evidence_refs = ['source:4']
+  assert.equal(validate(p, state).selected.length, 0)
+  p.analysis.current_goal.evidence_refs = ['source:2']
+  state.job.evidence = state.job.evidence.filter(([ref]) => ref !== 'source:4')
+  assert.equal(validate(p, state).retained[0].reason, 'missing_original')
+  p.analysis.current_goal.evidence_refs = ['source:999']
+  assert.throws(() => validate(p, state), /unknown_evidence_ref/)
+  assert.throws(() => validate(p), /invalid_snapshot_output/)
 })
