@@ -26,7 +26,7 @@ function hostRequestCheck() {
   try {
     const entry = realpathSync(process.argv[1])
     const manifest = JSON.parse(readFileSync(join(dirname(entry), '..', 'package.json'), 'utf8'))
-    if (manifest.name === '@deepseek-ai/dsh' && manifest.version === '0.2.2-rc.5') {
+    if (manifest.name === '@deepseek-ai/dsh' && ['0.2.2-rc.5', '0.3.0-rc.2'].includes(manifest.version)) {
       const loop = createRequire(entry).resolve('@deepseek-ai/dsh-agent-loop')
       const host = createRequire(loop)('@deepseek-ai/dsh-llm').isAgentLoopRequest
       if (typeof host === 'function') return host

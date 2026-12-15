@@ -24,7 +24,7 @@ The [Windows gateway for Codex](https://github.com/strongterman-hub/codex-withou
 
 ## Install from the DSH plugin market
 
-DSH 0.2.2-rc.5 uses user-configured plugin indexes. Add this index in **Plugins → Discover → Custom plugin indexes**:
+Add this index in the plugin market's custom plugin indexes:
 
 ```text
 https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compaction/main/marketplace.json
@@ -32,7 +32,7 @@ https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compa
 
 Then install **DSH Without Waiting for Compaction** and reload or restart DSH if requested. The market entry pins an exact Git commit.
 
-Requirements: DSH `0.2.2-rc.5` and Node.js 24 or newer.
+Requirements: DSH `0.3.0-rc.2` and Node.js 24 or newer. DSH `0.2.2-rc.5` users should use plugin 0.2.1.
 
 ## Controls and activity
 
@@ -43,6 +43,10 @@ The composer shows a compact `CC` control with the current policy, for example `
 - **Write long-term memory** is on by default. Turn it off to skip memory generation starting with the next review. T still checks the original journal and offloads complete steps. Custom profiles use an independent snapshot for reviews while writes are off.
 
 Changes are saved automatically. The **Context Curator** tab shows occupancy and review events over the same time range. Choose Recent 20, 50, 100 or All retained. Diagnostic samples reset when the DSH host restarts.
+
+### Upgrading to 0.2.2
+
+Version 0.2.2 updates the plugin's declared DSH compatibility to DSH `0.3.0-rc.2`. It keeps the 0.2.1 snapshot-review and long-term memory settings; install 0.2.2 and restart DSH. Users still on DSH `0.2.2-rc.5` should remain on plugin 0.2.1.
 
 ### Upgrading to 0.2.1
 
