@@ -43,8 +43,15 @@ The composer shows a compact `CC` control with the current policy, for example `
 - **Interaction accumulation trigger**: defaults to `7.2`, with stops at `4.8`, `7.2` and `9.6`.
 - **Capacity trigger**: defaults to `30%`, with stops at `20%`, `30%` and `50%`.
 - **Write long-term memory** is on by default. Turn it off to skip memory generation starting with the next review. T still checks the original journal and offloads complete steps. Custom profiles use an independent snapshot for reviews while writes are off.
+- **One-click update** at the bottom of the CC policy panel checks the published marketplace index for the newest stable version that is newer than the installed copy, accepts the running DSH version, and pins the same Git repository and package directory. It uses DSH's plugin manager to replace a profile copy installed from a pinned Git commit. Local links and branch installs show an unsupported notice instead. A small dot on CC marks an available update, and the panel offers **Check again**.
 
 Changes are saved automatically. The **Context Curator** tab shows occupancy and review events over the same time range. Choose Recent 20, 50, 100 or All retained. Diagnostic samples reset when the DSH host restarts.
+
+### Upgrading to 0.4.0
+
+Version 0.4.0 adds the one-click update entry to the CC policy panel and a dot on CC when the GitHub marketplace index lists a newer stable version. The panel checks `marketplace.json` on the main branch and updates through the DSH plugin manager with the marketplace entry's pinned Git commit. Only profile copies installed from a pinned Git commit can update in place; a local `link:` or branch install is refused and the panel explains why.
+
+Earlier plugin versions do not contain this control. Users on 0.3.0 or older need to install 0.4.0 once from the plugin market before later releases can update with one click.
 
 ### Upgrading to 0.3.0
 
@@ -87,6 +94,8 @@ Seven tasks passed only with T and two only with DSH, a net gain of five (+5.62 
 The snapshot reviewer has access to `context_history` only. It can read conversation and tool records, including material previously returned by tools. It sends review requests to the configured DSH model provider. These requests incur additional usage. The reviewer cannot run shell commands or change project files.
 
 Long-term memory index snapshots are written into the session workspace (`.context-curator/` by default), so they are project data and should be handled like other files in that workspace. The reviewer itself still cannot change project files.
+
+The update check reads the public `marketplace.json` from this repository on GitHub. Choosing **Update** asks the DSH plugin manager to fetch and install that version from GitHub.
 
 ## Verify
 

@@ -17,6 +17,168 @@ import { mountForegroundBudget } from './foreground-budget.mjs'
 
 const defaultExposureThreshold = 7.2
 const defaultCapacityTriggerPercent = 30
+const updatePackageName = 'dsh-without-waiting-for-compaction'
+const updateIndexUrl = 'https://raw.githubusercontent.com/strongterman-hub/dsh-without-waiting-for-compaction/main/marketplace.json'
+const updateIndexCacheMs = 5 * 60 * 1000
+const updateIndexTimeoutMs = 15_000
+const gitShorthandHosts = { github: 'github.com', gitlab: 'gitlab.com', bitbucket: 'bitbucket.org', gist: 'gist.github.com' }
+let cachedDshVersion
+let cachedDshVersionRead = false
+let semverModule
+
+function parseVersion(value) {
+  if (typeof value !== 'string') return undefined
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u.exec(value.trim())
+  if (match === null) return undefined
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] === undefined ? [] : match[4].split('.'),
+  }
+}
+
+/** Compare two semantic versions, ignoring build metadata. */
+export function compareVersions(left, right) {
+  const a = parseVersion(left)
+  const b = parseVersion(right)
+  if (a === undefined || b === undefined) return null
+  for (let index = 0; index < 3; index += 1) {
+    if (a.core[index] !== b.core[index]) return a.core[index] < b.core[index] ? -1 : 1
+  }
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0
+  if (a.prerelease.length === 0) return 1
+  if (b.prerelease.length === 0) return -1
+  for (let index = 0; index < Math.max(a.prerelease.length, b.prerelease.length); index += 1) {
+    const leftPart = a.prerelease[index]
+    const rightPart = b.prerelease[index]
+    if (leftPart === undefined) return -1
+    if (rightPart === undefined) return 1
+    if (leftPart === rightPart) continue
+    const leftNumeric = /^\d+$/u.test(leftPart)
+    const rightNumeric = /^\d+$/u.test(rightPart)
+    if (leftNumeric && rightNumeric) {
+      if (Number(leftPart) !== Number(rightPart)) return Number(leftPart) < Number(rightPart) ? -1 : 1
+    } else if (leftNumeric) {
+      return -1
+    } else if (rightNumeric) {
+      return 1
+    } else {
+      return leftPart < rightPart ? -1 : 1
+    }
+  }
+  return 0
+}
+
+/** Build the pinned Git spec that pluginManager.updateBundle accepts for a marketplace entry. */
+function updateSpec(source) {
+  if (source?.type !== 'git' || typeof source.url !== 'string'
+    || typeof source.commit !== 'string' || !/^[0-9a-f]{40}$/iu.test(source.commit)) return undefined
+  return `git+${source.url}#${source.commit}${source.path ? `&path:/${source.path}` : ''}`
+}
+
+/** The repository directory a pinned Git spec installs from, compared across pnpm's saved forms. */
+function gitOrigin(spec) {
+  if (typeof spec !== 'string') return undefined
+  const value = spec.trim()
+  const hash = value.indexOf('#')
+  if (hash === -1) return undefined
+  const base = value.slice(0, hash)
+  if (!(/^(?:github|gitlab|bitbucket|gist):/iu.test(base) || /^git(?:\+[a-z]+)?:\/\/|^git@[^:]+:/iu.test(base)
+    || /^https?:\/\/[^/]+\/[^/]+\/[^/#]+(?:\.git)?(?:#.*)?$/iu.test(base))) return undefined
+  const parameters = value.slice(hash + 1).split('&')
+  const paths = parameters.filter(part => part.startsWith('path:'))
+  const others = parameters.filter(part => !part.startsWith('path:'))
+  if (paths.length > 1 || others.length !== 1 || !/^[0-9a-f]{40}$/iu.test(others[0])) return undefined
+  const location = base
+    .replace(/^(github|gitlab|bitbucket|gist):/iu, (_match, shorthand) => `${gitShorthandHosts[shorthand.toLowerCase()]}/`)
+    .replace(/^git\+/iu, '').replace(/^[a-z][a-z0-9+.-]*:\/\//iu, '').replace(/^[^@/]+@/u, '').replace(/^([^/:]+):(?!\d)/u, '$1/')
+    .replace(/\/+$/u, '').replace(/\.git$/iu, '').replace(/^[^/]+/u, host => host.toLowerCase())
+  const path = (paths[0]?.slice('path:'.length) ?? '').replace(/^\/+|\/+$/gu, '')
+  return `${location}#${path}`
+}
+
+/** The running DSH version, used to avoid offering a release that requires a newer DSH. */
+function currentDshVersion() {
+  if (cachedDshVersionRead) return cachedDshVersion
+  cachedDshVersionRead = true
+  const files = []
+  if (process.env.DSH_INSTALL_DIR) files.push(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+  if (process.argv[1]) {
+    try { files.push(join(dirname(realpathSync(process.argv[1])), '..', 'package.json')) } catch { /* Embedded hosts may not expose a DSH package path. */ }
+  }
+  for (const file of files) {
+    try {
+      const manifest = JSON.parse(readFileSync(file, 'utf8'))
+      if (manifest?.name === '@deepseek-ai/dsh' && typeof manifest.version === 'string') {
+        cachedDshVersion = manifest.version
+        return cachedDshVersion
+      }
+    } catch { /* Try the next anchor. */ }
+  }
+  return undefined
+}
+
+function compatibleWithDsh(requirement, runtimeVersion) {
+  if (runtimeVersion === undefined || typeof requirement !== 'string' || requirement.trim() === '') return true
+  if (parseVersion(requirement) !== undefined) return compareVersions(requirement, runtimeVersion) === 0
+  if (semverModule === undefined) {
+    try {
+      const anchor = process.env.DSH_INSTALL_DIR ? join(process.env.DSH_INSTALL_DIR, 'package.json') : process.argv[1]
+      semverModule = anchor ? createRequire(anchor)('semver') : null
+    } catch { semverModule = null }
+  }
+  if (semverModule === null) return true
+  try { return semverModule.satisfies(runtimeVersion, requirement, { includePrerelease: true }) } catch { return true }
+}
+
+/** The newest eligible stable (or, without stable entries, prerelease) Git version newer than installed. */
+export function selectUpdateTarget(manifest, installed, options = {}) {
+  const empty = { latest: null, blocked: null }
+  if (parseVersion(installed) === undefined || typeof manifest !== 'object' || manifest === null) return empty
+  const plugin = Array.isArray(manifest.plugins)
+    ? manifest.plugins.find(candidate => candidate?.name === updatePackageName)
+    : undefined
+  if (plugin === undefined || !Array.isArray(plugin.versions)) return empty
+  const candidates = plugin.versions.flatMap(entry => {
+    const parsed = parseVersion(entry?.version)
+    const spec = updateSpec(entry?.source)
+    if (parsed === undefined || spec === undefined) return []
+    return [{
+      version: entry.version,
+      prerelease: parsed.prerelease.length > 0,
+      spec,
+      origin: gitOrigin(spec),
+      engines: entry.engines,
+    }]
+  })
+  const stable = candidates.filter(candidate => !candidate.prerelease)
+  const pool = stable.length > 0 ? stable : candidates
+  pool.sort((left, right) => compareVersions(right.version, left.version))
+  const newer = pool.filter(candidate => compareVersions(candidate.version, installed) > 0)
+  if (newer.length === 0) return empty
+  const installedOrigin = gitOrigin(options.source)
+  let eligible = newer
+  if (installedOrigin !== undefined) {
+    const sameOrigin = newer.filter(candidate => candidate.origin === installedOrigin)
+    if (sameOrigin.length === 0) {
+      return { latest: null, blocked: { reason: 'origin', version: newer[0].version } }
+    }
+    eligible = sameOrigin
+  }
+  const compatible = eligible.filter(candidate => compatibleWithDsh(candidate.engines?.dsh, options.runtimeVersion))
+  if (compatible.length === 0) {
+    const requirement = eligible[0].engines?.dsh
+    return {
+      latest: null,
+      blocked: {
+        reason: 'incompatible',
+        version: eligible[0].version,
+        requirement: typeof requirement === 'string' ? requirement : '',
+        runtimeVersion: options.runtimeVersion,
+      },
+    }
+  }
+  return { latest: { version: compatible[0].version, spec: compatible[0].spec }, blocked: null }
+}
 
 // The SDK marks its own foreground requests in a module-local WeakSet. A
 // profile installation can resolve the same SDK version from a different
@@ -173,6 +335,20 @@ export function apply(ctx, config = {}) {
     }
   }
   ctx.inject(['webServer'], scope => {
+    let updateManifest
+    let updateManifestAt = 0
+    const readUpdateManifest = async () => {
+      if (updateManifest === undefined || Date.now() - updateManifestAt > updateIndexCacheMs) {
+        const response = await fetch(updateIndexUrl, {
+          signal: AbortSignal.timeout(updateIndexTimeoutMs),
+          headers: { accept: 'application/json' },
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        updateManifest = await response.json()
+        updateManifestAt = Date.now()
+      }
+      return updateManifest
+    }
     scope.effect(() => scope.webServer.register({
       kind: 'exact',
       path: '/api/context-curator/status',
@@ -220,6 +396,44 @@ export function apply(ctx, config = {}) {
         }))
       },
     }), 'context-curator: status route')
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: '/api/context-curator/update',
+      handler: async (req, res) => {
+        const connection = ctx.get('connection')
+        const rejection = connection?.requestRejection?.(req)
+        if (rejection !== undefined) {
+          res.statusCode = rejection
+          res.end()
+          return
+        }
+        if (req.method !== 'GET') {
+          res.statusCode = 405
+          res.setHeader('allow', 'GET')
+          res.end()
+          return
+        }
+        const url = new URL(String(req.url), 'http://localhost')
+        const installed = url.searchParams.get('installed') ?? ''
+        const source = url.searchParams.get('source') ?? undefined
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.setHeader('cache-control', 'no-store')
+        if (installed === '') {
+          res.statusCode = 400
+          res.end(JSON.stringify({ error: 'installed is required' }))
+          return
+        }
+        try {
+          const manifest = await readUpdateManifest()
+          const target = selectUpdateTarget(manifest, installed, { source, runtimeVersion: currentDshVersion() })
+          res.statusCode = 200
+          res.end(JSON.stringify({ installed, ...target }))
+        } catch (error) {
+          res.statusCode = 502
+          res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+        }
+      },
+    }), 'context-curator: update route')
   })
   const isReview = sessionId => sessionId?.startsWith('context-curator-snapshot-')
     || (continuous && sessionId?.startsWith(continuousSessionPrefix))

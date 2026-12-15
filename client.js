@@ -9,6 +9,12 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
   const DEFAULT_CAPACITY = 30;
   const EXPOSURE_STOPS = [4.8, 7.2, 9.6];
   const CAPACITY_STOPS = [20, 30, 50];
+  const PLUGIN_NAME = "dsh-without-waiting-for-compaction";
+  const UPDATE_ROUTE = "/api/context-curator/update";
+  const UPDATE_CHECK_TTL_MS = 5 * 60 * 1000;
+  const UPDATE_CHECK_ERROR_TTL_MS = 60 * 1000;
+  const UPDATE_ATTEMPT_KEY = "dsh-context-curator:update-attempt";
+  const UPDATE_ATTEMPT_TTL_MS = 5 * 60 * 1000;
 
   const en = {
     title: "Context Curator policy",
@@ -21,6 +27,31 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     close: "Close",
     memoryLabel: "Write long-term memory",
     memoryNote: "Turn off to skip new memory entries from the next review. Offloading, originals and existing memories stay available.",
+    updateTitle: "Plugin update",
+    updateCurrent: "Current {version}",
+    updateChecking: "Checking for updates…",
+    updateAvailable: "Version {version} is available.",
+    updateAction: "Update to {version}",
+    updateDescription: "The update restarts the plugin and may close this panel. If installation fails, DSH restores the old version.",
+    updateRunning: "Updating…",
+    updateLatest: "Up to date.",
+    updateUnavailable: "Update checking is unavailable in this environment.",
+    updateCheckFailed: "Could not check for updates.",
+    updateRecheck: "Check again",
+    updateDetails: "Details",
+    updateBlockedIncompatible: "Version {version} requires DSH {requirement}; this DSH is {runtime}.",
+    updateBlockedOrigin: "Version {version} comes from a different Git source. Update it from the plugin page.",
+    updateBlockedGeneric: "This version cannot be installed from here.",
+    updateUnsupported: "This installation cannot be updated here. Reinstall the latest version from the plugin market.",
+    updateSuccess: "Updated to {version}.",
+    updateRestart: "Installed {version}. Restart DSH to finish.",
+    updateIncomplete: "The update did not finish. {version} is still installed. Check the plugin page.",
+    updateRefused: "The update to {version} was refused.",
+    updateRestored: "The update failed and {version} was restored.",
+    updateRestoreFailed: "The update failed and the previous version could not be restored. Check the plugin page.",
+    updateFailed: "The update failed.",
+    updateResultUnknown: "The update result is unknown. Refresh the page to see the installed version.",
+    updateAvailableBadge: "Update {version} is available",
     saveFailed: "The host did not accept these values. Try again.",
     invalidExposure: "Enter a positive number.",
     invalidCapacity: "Enter a whole number from 1 to 99.",
@@ -71,6 +102,31 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     close: "关闭",
     memoryLabel: "写入长期记忆",
     memoryNote: "关闭后，从下次审查起跳过长期记忆写入。上下文照常卸载，原文和已有记忆仍可查。",
+    updateTitle: "插件更新",
+    updateCurrent: "当前 {version}",
+    updateChecking: "正在检查更新…",
+    updateAvailable: "发现新版本 {version}",
+    updateAction: "一键更新到 {version}",
+    updateDescription: "更新会重启插件并可能关闭此面板；安装失败时 DSH 会恢复旧版本。",
+    updateRunning: "正在更新…",
+    updateLatest: "已是最新版本。",
+    updateUnavailable: "当前环境无法检查更新。",
+    updateCheckFailed: "检查更新失败。",
+    updateRecheck: "重新检查",
+    updateDetails: "详情",
+    updateBlockedIncompatible: "新版本 {version} 需要 DSH {requirement}，当前为 {runtime}。",
+    updateBlockedOrigin: "新版本 {version} 来自不同的 Git 来源，请到插件页更新。",
+    updateBlockedGeneric: "此版本无法在这里更新。",
+    updateUnsupported: "当前安装方式不支持这里一键更新，请从插件市场重新安装最新版本。",
+    updateSuccess: "已更新到 {version}。",
+    updateRestart: "已安装 {version}，重启 DSH 后生效。",
+    updateIncomplete: "更新未完成，当前仍为 {version}。请到插件页查看。",
+    updateRefused: "无法更新到 {version}。",
+    updateRestored: "更新失败，已恢复 {version}。",
+    updateRestoreFailed: "更新失败，且未能恢复旧版本，请到插件页处理。",
+    updateFailed: "更新失败。",
+    updateResultUnknown: "更新结果未知，请刷新页面查看当前版本。",
+    updateAvailableBadge: "有可用更新 {version}",
     saveFailed: "宿主未接受这些设置，请重试。",
     invalidExposure: "请输入大于 0 的数字。",
     invalidCapacity: "请输入 1–99 的整数。",
@@ -197,9 +253,52 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     .dsh-context-curator-policy-input:disabled { opacity: .55; }
     .dsh-context-curator-policy-unit { color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
     .dsh-context-curator-policy-error { margin: 10px 0 0; color: var(--dsw-alias-state-error-primary, #c62828); font-size: 12px; }
+    .dsh-context-curator-policy-update-dot {
+      width: 7px; height: 7px; flex: none; border-radius: 50%;
+      background: var(--dsw-alias-button-info-fill, #4f6ef7);
+    }
     .dsh-context-curator-memory { display: flex; gap: 7px; align-items: center; margin-top: 15px; font-size: 12px; font-weight: 600; cursor: pointer; }
     .dsh-context-curator-memory input { margin: 0; accent-color: var(--dsw-alias-brand-primary, #5166db); }
     .dsh-context-curator-policy-note { margin: 10px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; }
+    .dsh-context-curator-update {
+      margin-top: 15px; padding-top: 12px;
+      border-top: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.2));
+    }
+    .dsh-context-curator-update-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .dsh-context-curator-update-title { font-size: 12px; font-weight: 600; }
+    .dsh-context-curator-update-current {
+      color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 11px;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .dsh-context-curator-update-note {
+      margin: 6px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8));
+      font-size: 12px; line-height: 1.4;
+    }
+    .dsh-context-curator-update-note.dsh-context-curator-update-error { color: var(--dsw-alias-state-error-primary, #c62828); }
+    .dsh-context-curator-update-note.dsh-context-curator-update-success { color: var(--dsw-alias-state-success-primary, #15803d); }
+    .dsh-context-curator-update-button {
+      box-sizing: border-box; width: 100%; height: 30px; margin-top: 8px; border: 0; border-radius: 8px;
+      background: var(--dsw-alias-button-primary-fill, #5b5bd6); color: var(--dsw-alias-label-primary-foreground, #fff);
+      font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .dsh-context-curator-update-button:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, #4b4bc2); }
+    .dsh-context-curator-update-button:disabled { opacity: .55; cursor: default; }
+    .dsh-context-curator-update-recheck {
+      display: block; margin-top: 8px; padding: 0; border: 0; background: transparent;
+      color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font: inherit; font-size: 11px;
+      cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+    }
+    .dsh-context-curator-update-recheck:hover { color: var(--dsw-alias-label-primary, inherit); }
+    .dsh-context-curator-update-details {
+      margin-top: 6px; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 11px;
+    }
+    .dsh-context-curator-update-details summary { cursor: pointer; }
+    .dsh-context-curator-update-diagnostic {
+      max-height: 160px; margin: 6px 0 0; padding: 7px 8px; overflow: auto; border-radius: 7px;
+      background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.1));
+      color: var(--dsw-alias-label-secondary, rgba(80,80,80,.85)); white-space: pre-wrap;
+      overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px;
+    }
     .dsh-context-curator-view {
       box-sizing: border-box; height: 100%; overflow: auto; padding: 20px 22px 28px;
       color: var(--dsw-alias-label-primary, #1f2328);
@@ -376,8 +475,258 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
       })));
   }
 
+  function errorMessageOf(change) {
+    const error = change?.error;
+    if (!error) return undefined;
+    const message = error.diagnostic || error.code;
+    return typeof message === "string" && message !== "" ? message : undefined;
+  }
+
+  function updateOutcome(answer) {
+    if (!answer || answer.ok !== true) return { kind: "failed", message: answer?.error?.message };
+    const value = answer.value;
+    if (!value || !value.result) return { kind: "unknown" };
+    const result = value.result;
+    if (result.application === "applied") return { kind: "success", version: value.to };
+    if (result.application === "restart-required") return { kind: "restart", version: value.to };
+    if (value.restore) {
+      if (value.restore.application === "applied" || value.restore.application === "restart-required") {
+        return { kind: "restored", version: value.from, message: errorMessageOf(result) };
+      }
+      return {
+        kind: "restore-failed",
+        message: [errorMessageOf(result), errorMessageOf(value.restore)].filter(Boolean).join("\n") || undefined,
+      };
+    }
+    return value.step === "check"
+      ? { kind: "refused", version: value.to, message: errorMessageOf(result) }
+      : { kind: "failed", version: value.to, message: errorMessageOf(result) };
+  }
+
+  function readUpdateAttempt() {
+    try {
+      const storage = globalThis.sessionStorage;
+      if (!storage) return null;
+      const text = storage.getItem(UPDATE_ATTEMPT_KEY);
+      if (!text) return null;
+      const value = JSON.parse(text);
+      const valid = value && typeof value.from === "string" && typeof value.to === "string"
+        && typeof value.at === "number";
+      if (!valid || Date.now() - value.at > UPDATE_ATTEMPT_TTL_MS) {
+        storage.removeItem(UPDATE_ATTEMPT_KEY);
+        return null;
+      }
+      return value;
+    } catch (_failure) {
+      return null;
+    }
+  }
+
+  function rememberUpdateAttempt(from, to) {
+    try {
+      const storage = globalThis.sessionStorage;
+      if (!storage || typeof from !== "string" || typeof to !== "string") return;
+      storage.setItem(UPDATE_ATTEMPT_KEY, JSON.stringify({ from, to, at: Date.now() }));
+    } catch (_failure) {
+      // The update still runs when session storage is unavailable.
+    }
+  }
+
+  function clearUpdateAttempt() {
+    try {
+      globalThis.sessionStorage?.removeItem(UPDATE_ATTEMPT_KEY);
+    } catch (_failure) {
+      // Ignore unavailable storage.
+    }
+  }
+
+  async function responseError(response) {
+    try {
+      const body = await response.json();
+      if (body && typeof body.error === "string" && body.error !== "") return body.error;
+    } catch (_failure) {
+      // The host may answer without a JSON error body.
+    }
+    return `HTTP ${response.status}`;
+  }
+
+  function createPluginUpdater(ctx) {
+    let cache;
+    let pending;
+    const manager = () => {
+      const service = typeof ctx.get === "function" ? ctx.get("remote.pluginManager") : undefined;
+      return service || (ctx.remote && ctx.remote.pluginManager);
+    };
+    const read = async () => {
+      const pluginManager = manager();
+      if (!pluginManager) return { status: "unavailable" };
+      let answer;
+      try {
+        answer = await pluginManager.listBundles({ names: [PLUGIN_NAME] });
+      } catch (failure) {
+        return { status: "error", message: String(failure?.message ?? failure) };
+      }
+      if (!answer || answer.ok !== true) {
+        return { status: "error", message: String(answer?.error?.message ?? "") };
+      }
+      const bundle = answer.value.find(entry => entry.name === PLUGIN_NAME);
+      if (!bundle || typeof bundle.version !== "string") return { status: "unavailable" };
+      let info;
+      try {
+        const params = new URLSearchParams({ installed: bundle.version });
+        if (typeof bundle.source === "string" && bundle.source !== "") params.set("source", bundle.source);
+        const response = await fetch(`${UPDATE_ROUTE}?${params.toString()}`, { cache: "no-store" });
+        if (!response.ok) throw new Error(await responseError(response));
+        info = await response.json();
+      } catch (failure) {
+        return { status: "error", installed: bundle.version, message: String(failure?.message ?? failure) };
+      }
+      const latest = info && typeof info.latest === "object" && info.latest !== null
+        && typeof info.latest.version === "string" && typeof info.latest.spec === "string"
+        ? info.latest
+        : null;
+      const blocked = info && typeof info.blocked === "object" && info.blocked !== null
+        && typeof info.blocked.reason === "string"
+        ? info.blocked
+        : null;
+      return {
+        status: "ready",
+        installed: bundle.version,
+        latest,
+        blocked,
+        updatable: latest !== null && bundle.update === "git",
+        checkedAt: Date.now(),
+      };
+    };
+    return {
+      check(force = false) {
+        if (!force && cache) {
+          const ttl = cache.value.status === "ready" ? UPDATE_CHECK_TTL_MS : UPDATE_CHECK_ERROR_TTL_MS;
+          if (Date.now() - cache.at < ttl) return Promise.resolve(cache.value);
+        }
+        if (pending) return pending;
+        pending = read().then(value => {
+          cache = { at: Date.now(), value };
+          return value;
+        }).finally(() => { pending = undefined; });
+        return pending;
+      },
+      invalidate() { cache = undefined; },
+      update(info) {
+        const pluginManager = manager();
+        if (!pluginManager || !info?.latest || typeof info.latest.spec !== "string") {
+          return Promise.reject(new Error("No update target"));
+        }
+        const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID() : undefined;
+        return pluginManager.updateBundle(PLUGIN_NAME, info.latest.version, {
+          spec: info.latest.spec,
+          ...(requestId === undefined ? {} : { requestId }),
+        });
+      },
+    };
+  }
+
+  function PluginUpdateSection({ update, updating, result, t, onUpdate, onRecheck }) {
+    const children = [
+      React.createElement("div", { className: "dsh-context-curator-update-head", key: "head" },
+        React.createElement("span", { className: "dsh-context-curator-update-title" }, t("updateTitle")),
+        update && update.installed
+          ? React.createElement("span", { className: "dsh-context-curator-update-current" },
+            t("updateCurrent", { version: update.installed }))
+          : null),
+    ];
+    const checking = !update || update.status === "idle" || update.status === "checking";
+    if (checking) {
+      children.push(React.createElement("p", {
+        key: "checking", className: "dsh-context-curator-update-note", role: "status",
+      }, t("updateChecking")));
+    } else if (update.status === "unavailable") {
+      children.push(React.createElement("p", {
+        key: "unavailable", className: "dsh-context-curator-update-note", role: "status",
+      }, t("updateUnavailable")));
+    } else if (update.status === "error") {
+      children.push(React.createElement("p", {
+        key: "error", className: "dsh-context-curator-update-note dsh-context-curator-update-error",
+        role: "alert", title: update.message || undefined,
+      }, t("updateCheckFailed")));
+    } else if (update.blocked) {
+      const blocked = update.blocked;
+      const message = blocked.reason === "incompatible"
+        ? t("updateBlockedIncompatible", {
+          version: blocked.version ?? "",
+          requirement: blocked.requirement || "?",
+          runtime: blocked.runtimeVersion || "?",
+        })
+        : blocked.reason === "origin"
+          ? t("updateBlockedOrigin", { version: blocked.version ?? "" })
+          : t("updateBlockedGeneric");
+      children.push(React.createElement("p", {
+        key: "blocked", className: "dsh-context-curator-update-note", role: "status",
+      }, message));
+    } else if (update.latest === null) {
+      children.push(React.createElement("p", {
+        key: "latest", className: "dsh-context-curator-update-note", role: "status",
+      }, t("updateLatest")));
+    } else {
+      children.push(React.createElement("p", {
+        key: "available", className: "dsh-context-curator-update-note", role: "status",
+      }, t("updateAvailable", { version: update.latest.version })));
+      const finished = result && (result.kind === "success" || result.kind === "restart");
+      if (!finished) {
+        if (update.updatable) {
+          children.push(React.createElement("p", {
+            key: "description", className: "dsh-context-curator-update-note",
+          }, t("updateDescription")));
+          children.push(React.createElement("button", {
+            key: "action", type: "button", className: "dsh-context-curator-update-button",
+            disabled: updating, onClick: onUpdate,
+          }, updating ? t("updateRunning") : t("updateAction", { version: update.latest.version })));
+        } else {
+          children.push(React.createElement("p", {
+            key: "unsupported", className: "dsh-context-curator-update-note",
+          }, t("updateUnsupported")));
+        }
+      }
+    }
+    if (result) {
+      const resultKeys = {
+        success: "updateSuccess",
+        restart: "updateRestart",
+        incomplete: "updateIncomplete",
+        refused: "updateRefused",
+        restored: "updateRestored",
+        "restore-failed": "updateRestoreFailed",
+        failed: "updateFailed",
+        unknown: "updateResultUnknown",
+      };
+      const success = result.kind === "success" || result.kind === "restart";
+      children.push(React.createElement("p", {
+        key: "result",
+        className: `dsh-context-curator-update-note ${success ? "dsh-context-curator-update-success" : "dsh-context-curator-update-error"}`,
+        role: success ? "status" : "alert",
+        title: result.message || undefined,
+      }, t(resultKeys[result.kind] || "updateFailed", result.version === undefined ? {} : { version: result.version })));
+    }
+    const diagnostic = result?.message || (update && update.status === "error" ? update.message : "");
+    if (diagnostic) {
+      children.push(React.createElement("details", {
+        key: "details", className: "dsh-context-curator-update-details",
+      },
+        React.createElement("summary", null, t("updateDetails")),
+        React.createElement("pre", { className: "dsh-context-curator-update-diagnostic" },
+          String(diagnostic).slice(0, 4000))));
+    }
+    if (!checking && !updating) {
+      children.push(React.createElement("button", {
+        key: "recheck", type: "button", className: "dsh-context-curator-update-recheck", onClick: onRecheck,
+      }, t("updateRecheck")));
+    }
+    return React.createElement("div", { className: "dsh-context-curator-update" }, children);
+  }
+
   function PolicyControl(props) {
-    const { policyForm, locked, t } = props;
+    const { policyForm, locked, t, updater } = props;
     const subscribe = React.useCallback(listener => policyForm.subscribe(listener), [policyForm]);
     const getSnapshot = React.useCallback(() => policyForm.getSnapshot(), [policyForm]);
     const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -389,11 +738,76 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     const [error, setError] = React.useState("");
     const [help, setHelp] = React.useState("");
     const [position, setPosition] = React.useState(undefined);
+    const [update, setUpdate] = React.useState({ status: "checking" });
+    const [updating, setUpdating] = React.useState(false);
+    const [updateResult, setUpdateResult] = React.useState(null);
     const draftRef = React.useRef(draft);
     const triggerRef = React.useRef(null);
     const panelRef = React.useRef(null);
+    const mountedRef = React.useRef(true);
 
     React.useEffect(() => { draftRef.current = draft }, [draft]);
+    React.useEffect(() => {
+      mountedRef.current = true;
+      return () => { mountedRef.current = false };
+    }, []);
+
+    const refreshUpdate = React.useCallback(async (force = false) => {
+      if (!updater) return;
+      if (force) setUpdate(previous => ({ ...previous, status: "checking" }));
+      try {
+        const next = await updater.check(force);
+        if (mountedRef.current) setUpdate(next);
+      } catch (failure) {
+        if (mountedRef.current) setUpdate({ status: "error", message: String(failure?.message ?? failure) });
+      }
+    }, [updater]);
+
+    React.useEffect(() => { void refreshUpdate() }, [refreshUpdate]);
+
+    React.useEffect(() => {
+      if (typeof update.installed !== "string") return;
+      const attempt = readUpdateAttempt();
+      if (!attempt) return;
+      clearUpdateAttempt();
+      if (update.installed === attempt.to) {
+        setUpdateResult({ kind: "success", version: attempt.to });
+      } else if (update.installed === attempt.from) {
+        setUpdateResult({ kind: "incomplete", version: attempt.from, to: attempt.to });
+      }
+    }, [update.installed]);
+
+    const startUpdate = React.useCallback(async () => {
+      if (!updater || updating || update.status !== "ready" || !update.latest || !update.updatable) return;
+      rememberUpdateAttempt(update.installed, update.latest.version);
+      setUpdating(true);
+      setUpdateResult(null);
+      try {
+        const answer = await updater.update(update);
+        const outcome = updateOutcome(answer);
+        updater.invalidate();
+        if (mountedRef.current) setUpdateResult(outcome);
+        if (outcome.kind === "restart") {
+          clearUpdateAttempt();
+          if (mountedRef.current) {
+            setUpdate(previous => ({
+              ...previous,
+              installed: outcome.version ?? previous.installed,
+              latest: null,
+              blocked: null,
+              updatable: false,
+            }));
+          }
+        }
+      } catch (failure) {
+        updater.invalidate();
+        if (mountedRef.current) setUpdateResult({ kind: "failed", message: String(failure?.message ?? failure) });
+      } finally {
+        if (mountedRef.current) setUpdating(false);
+      }
+    }, [update, updater, updating]);
+
+    const recheck = React.useCallback(() => { void refreshUpdate(true) }, [refreshUpdate]);
 
     const measure = React.useCallback(() => {
       const rect = triggerRef.current?.getBoundingClientRect();
@@ -451,7 +865,8 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
       setHelp("");
       setPosition(measure());
       setOpen(true);
-    }, [locked, measure, savedValues.capacity, savedValues.exposure, snapshot.status]);
+      void refreshUpdate();
+    }, [locked, measure, refreshUpdate, savedValues.capacity, savedValues.exposure, snapshot.status]);
 
     React.useEffect(() => {
       if (!open) return;
@@ -618,16 +1033,24 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
         React.createElement("p", { className: "dsh-context-curator-policy-note" }, t("memoryNote")),
         !snapshot.writable
           ? React.createElement("p", { className: "dsh-context-curator-policy-note" }, t("readOnly"))
-          : error ? React.createElement("p", { className: "dsh-context-curator-policy-error", role: "alert" }, error) : null),
+          : error ? React.createElement("p", { className: "dsh-context-curator-policy-error", role: "alert" }, error) : null,
+        React.createElement(PluginUpdateSection, {
+          update, updating, result: updateResult, t, onUpdate: startUpdate, onRecheck: recheck,
+        })),
       document.body) : null;
+
+    const updateAvailable = update.status === "ready" && update.updatable === true;
+    const updateBadge = updateAvailable ? t("updateAvailableBadge", { version: update.latest.version }) : "";
+    const triggerTitle = `${t("exposureLabel")}: ${savedValues.exposure} · ${t("capacityLabel")}: ${savedValues.capacity}%`
+      + (updateBadge ? ` · ${updateBadge}` : "");
 
     return React.createElement(React.Fragment, null,
       React.createElement("button", {
         ref: triggerRef,
         type: "button",
         className: "dsh-context-curator-policy-trigger",
-        title: `${t("exposureLabel")}: ${savedValues.exposure} · ${t("capacityLabel")}: ${savedValues.capacity}%`,
-        "aria-label": t("triggerAria"),
+        title: triggerTitle,
+        "aria-label": updateBadge ? `${t("triggerAria")} · ${updateBadge}` : t("triggerAria"),
         "aria-haspopup": "dialog",
         "aria-expanded": open,
         disabled: locked || snapshot.status !== "ready",
@@ -635,7 +1058,8 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
         onClick: openPanel,
       },
         React.createElement("span", { className: "dsh-context-curator-policy-badge", "aria-hidden": "true" }, "CC"),
-        React.createElement("span", { className: "dsh-context-curator-policy-label" }, `${savedValues.exposure} / ${savedValues.capacity}%`)),
+        React.createElement("span", { className: "dsh-context-curator-policy-label" }, `${savedValues.exposure} / ${savedValues.capacity}%`),
+        updateAvailable ? React.createElement("span", { className: "dsh-context-curator-policy-update-dot", "aria-hidden": "true" }) : null),
       panel);
   }
   const CHART_WIDTH = 760;
@@ -966,12 +1390,13 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     installStyles();
     const t = ctx.locale.bind(NS);
     ctx.effect(() => ctx.locale.register(NS, { zh, en }), "context-curator: locale");
+    const updater = createPluginUpdater(ctx);
     const policyForm = ctx.configForms.get(ENTRY_ID);
     ctx.effect(
       () => ctx.configForms.whileServed([ENTRY_ID], () => ctx.slots.inject("conversation.input.activity", () => ctx.slots.register({
         name: "conversation.input.activity",
         locale: NS,
-        inject: () => ({ policyForm }),
+        inject: () => ({ policyForm, updater }),
       }, PolicyControl))),
       "context-curator: composer policy control");
     ctx.effect(() => ctx.slots.inject("conversation.view", () => ctx.slots.register({
@@ -985,6 +1410,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
   }
 
   exports.apply = apply;
-  exports.inject = ["locale", "slots", "configForms"];
+  exports.inject = ["locale", "slots", "configForms", "remote", "remote.pluginManager"];
   return module.exports;
 }});
