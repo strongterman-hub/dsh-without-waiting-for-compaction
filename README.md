@@ -43,9 +43,13 @@ The composer shows a compact `CC` control with the current policy, for example `
 - **Interaction accumulation trigger**: defaults to `7.2`, with stops at `4.8`, `7.2` and `9.6`.
 - **Capacity trigger**: defaults to `30%`, with stops at `20%`, `30%` and `50%`.
 - **Write long-term memory** is on by default. Turn it off to skip memory generation starting with the next review. T still checks the original journal and offloads complete steps. Custom profiles use an independent snapshot for reviews while writes are off.
-- **One-click update** at the bottom of the CC policy panel checks the published marketplace index for the newest stable version that is newer than the installed copy, accepts the running DSH version, and pins the same Git repository and package directory. It uses DSH's plugin manager to replace a profile copy installed from a pinned Git commit. Local links and branch installs show an unsupported notice instead. A small dot on CC marks an available update, and the panel offers **Check again**.
+- **One-click update** at the bottom of the CC policy panel checks the published marketplace index for the newest stable version that is newer than the installed copy, accepts the running DSH version, and pins the same Git repository and package directory. It uses DSH's plugin manager to replace a profile copy installed from a pinned Git commit. Local links and branch installs show an unsupported notice instead. A small dot on CC marks an available update, and the update section has a refresh control.
 
-Changes are saved automatically. The **Context Curator** tab shows occupancy and review events over the same time range. Choose Recent 20, 50, 100 or All retained. Diagnostic samples reset when the DSH host restarts.
+Changes are saved automatically. The **Context Curator** tab shows overview metrics, an occupancy trend, and curator activity. The trend's **Samples** control chooses 20, 50, 100, or all retained samples; the peak metric and the activity list are not limited by it. Diagnostic samples reset when the DSH host restarts.
+
+### Upgrading to 0.5.0
+
+Version 0.5.0 refreshes the CC policy panel and the Context Curator view. It uses the host's menu surface and theme tokens, adds session overview cards, a **Samples** control for the trend, shape-coded activity markers, and clearer focus, switch, and help semantics. The panel's injected styles now refresh after a plugin update instead of keeping the old stylesheet. No configuration changes are required.
 
 ### Upgrading to 0.4.0
 

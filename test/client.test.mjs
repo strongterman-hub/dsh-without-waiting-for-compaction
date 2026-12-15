@@ -27,6 +27,30 @@ test('client module registers and waits for the plugin-manager Remote', () => {
   assert.deepEqual(Array.from(client.inject), ['locale', 'slots', 'configForms', 'remote', 'remote.pluginManager'])
 })
 
+test('client module refreshes stale injected styles after a plugin update', () => {
+  const style = { textContent: 'stale styles', dataset: {} }
+  const { client } = loadClient({
+    document: {
+      querySelector: selector => selector === 'style[data-dsh-context-curator-policy]' ? style : null,
+      createElement: () => { throw new Error('the existing style element should be reused') },
+      head: { appendChild() {} },
+    },
+  })
+  const ctx = {
+    locale: { bind: () => key => key, register: () => () => {} },
+    effect: effect => { effect(); return () => {} },
+    configForms: { get: () => ({}), whileServed: (_ids, effect) => effect() },
+    slots: {
+      inject: (_name, effect) => { effect(); return () => {} },
+      register: () => () => {},
+    },
+  }
+  client.apply(ctx)
+  assert.notEqual(style.textContent, 'stale styles')
+  assert.match(style.textContent, /\.dsh-context-curator-policy-trigger/)
+  assert.match(style.textContent, /\.dsh-context-curator-metrics/)
+})
+
 test('client update check uses the workspace route and can ask the plugin manager to update', async () => {
   const calls = []
   const sourceSpec = `git+https://github.com/strongterman-hub/dsh-without-waiting-for-compaction.git#${'a'.repeat(40)}`
