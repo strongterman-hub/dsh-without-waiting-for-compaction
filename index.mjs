@@ -198,9 +198,9 @@ function hostRequestCheck() {
 }
 const isForegroundRequest = hostRequestCheck()
 
-/** Plugin configuration. Triggers and memory writes are editable while the plugin stays mounted. */
+/** Plugin configuration. The master switch, triggers and memory writes are editable while the plugin stays mounted. */
 export const Config = z.object({
-  enabled: z.boolean().default(true),
+  enabled: z.boolean().default(true).volatile(),
   snapshotReview: z.boolean().default(false),
   continuousReview: z.boolean().default(false),
   relayReviewSession: z.boolean().default(false),
@@ -270,7 +270,7 @@ const recordSample = (sessionId, sample) => {
   }
 }
 export function apply(ctx, config = {}) {
-  const enabled = config.enabled !== false
+  const isEnabled = () => configValue(config.enabled) !== false
   const snapshotMode = config.snapshotReview === true
   const memoryEnabled = () => configValue(config.writeLongTermMemory) !== false
   const continuous = !snapshotMode && config.continuousReview === true
@@ -311,7 +311,10 @@ export function apply(ctx, config = {}) {
     const state = states.get(agent.id)
     return historyContext(agent.session, state?.goal, state?.index ?? emptyIndex(), args)
   })
-  if (!enabled) return
+  // Keep the policy routes, activity and history mounted while the master switch
+  // is off so the policy panel can turn background work back on. Each entry point
+  // checks the live switch before starting reviews, applying offloads or staging
+  // idle work.
   const sampleCaptureAttempts = new Map()
   const captureCurrentSample = async sessionId => {
     if ((diagnosticSamples.get(sessionId)?.length ?? 0) > 0) return
@@ -385,6 +388,7 @@ export function apply(ctx, config = {}) {
           now: Date.now(),
           session_id: sessionId,
           policy: {
+            enabled: isEnabled(),
             write_long_term_memory: memoryEnabled(),
             exposure_threshold: readExposureThreshold(config),
             capacity_trigger_percent: readCapacityTriggerPercent(config),
@@ -449,11 +453,15 @@ export function apply(ctx, config = {}) {
     const exposureThreshold = readExposureThreshold(config)
     const capacityTriggerPercent = readCapacityTriggerPercent(config)
     for (const state of states.values()) state.schedule.setPolicy(exposureThreshold, capacityTriggerPercent)
-    audit('policy_updated', { write_long_term_memory: memoryEnabled(), exposure_threshold: exposureThreshold, capacity_trigger_percent: capacityTriggerPercent })
+    audit('policy_updated', {
+      enabled: isEnabled(), write_long_term_memory: memoryEnabled(),
+      exposure_threshold: exposureThreshold, capacity_trigger_percent: capacityTriggerPercent,
+    })
   })
 
   if (config.stageReadyAtIdle) {
     ctx.on('agent/created', async ({ agent, source, signal }) => {
+      if (!isEnabled()) return
       if (source === 'resume' && !reviews.has(agent.id)) {
         const resumeSignal = signal ?? lifetime.signal
         const workspace = await ctx.workingDirectory.ensure(agent, resumeSignal)
@@ -461,14 +469,17 @@ export function apply(ctx, config = {}) {
       }
     })
     ctx.on('agent/status', ({ agent, status }) => {
+      if (!isEnabled()) return
       const state = states.get(agent.id)
       if (status === 'idle' && state?.agent === agent) void stageIdle(state)
     })
   }
 
   ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next) => {
+    if (!isEnabled()) return next()
     if (reviews.has(agent.id)) return next()
     const workspace = await ctx.workingDirectory.ensure(agent, signal)
+    if (!isEnabled()) return next()
     const state = stateFor(agent, workspace)
     const latest = messages.filter(message => message.source.kind === 'user').at(-1)
     state.goal = latest?.id ?? state.goal
@@ -476,6 +487,7 @@ export function apply(ctx, config = {}) {
     state.cwd = reviewDirectory(config.taskOriginFile, workspace)
     if (state.recovery && !state.active) resumeReview(state)
     let before = await measure(ctx, state, signal)
+    if (!isEnabled()) return next()
     if (before?.pressureEnabled && before.tokens >= before.nativeThreshold) {
       const pressure = state.schedule.eligible(before, true)
       if (pressure.reasons.includes('native_pressure')) {
@@ -490,6 +502,7 @@ export function apply(ctx, config = {}) {
             budget?.resume(agent)
           }
         }
+        if (!isEnabled()) return next()
         state.schedule.settlePressure(before.boundary)
         before = await applyAndMeasure(state, before, signal, undefined, messages)
         audit('pressure_remeasured', { session: agent.id, tokens: before?.tokens, threshold: before?.nativeThreshold })
@@ -513,10 +526,18 @@ export function apply(ctx, config = {}) {
   })
 
   ctx.on('llm/stream', async function* (request, next) {
+    if (!isEnabled()) {
+      for await (const chunk of next()) yield chunk
+      return
+    }
     const state = states.get(request.sessionId)
     const observation = state && isForegroundRequest(request) ? await measure(ctx, state, request.signal) : undefined
     let observed = false
     for await (const chunk of next()) {
+      if (!isEnabled()) {
+        yield chunk
+        continue
+      }
       if (!observed && observation) {
         observed = true
         if (state.nativeReduction) {
@@ -623,6 +644,7 @@ export function apply(ctx, config = {}) {
   }
 
   function startReview(state, measurement, trigger, { pendingMessages = [], groupedSnapshot } = {}) {
+    if (!isEnabled()) return
     // An independent snapshot never inherits indexing instructions from a continuous reviewer.
     const writeLongTermMemory = memoryEnabled()
     if (snapshotMode || !writeLongTermMemory) {
@@ -666,6 +688,7 @@ export function apply(ctx, config = {}) {
   }
 
   function resumeReview(state) {
+    if (!isEnabled()) return
     const job = state.recovery
     jobSessions.set(job.id, state.agent.id)
     const active = { data: job }
@@ -851,11 +874,12 @@ export function apply(ctx, config = {}) {
   }
 
   async function stageIdle(state, resumeSignal) {
-    if (!state.ready || state.idleStaging || state.agent.status !== 'idle' || lifetime.signal.aborted) return
+    if (!isEnabled() || !state.ready || state.idleStaging || state.agent.status !== 'idle' || lifetime.signal.aborted) return
     state.idleStaging = true
     try {
       const stage = async signal => {
         signal.throwIfAborted()
+        if (!isEnabled()) return
         const current = latestUserMessage(state.agent.session)
         if (!current) return
         state.goal = current.id
@@ -888,6 +912,7 @@ export function apply(ctx, config = {}) {
   }
 
   function applyReady(state, before, boundary, incoming) {
+    if (!isEnabled()) return
     const ready = state.ready
     if (!ready) return
     state.ready = undefined

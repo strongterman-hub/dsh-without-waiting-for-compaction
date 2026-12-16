@@ -38,14 +38,19 @@ Requirements: DSH `0.3.0-rc.2` and Node.js 24 or newer. DSH `0.2.2-rc.5` users s
 
 ## Controls and activity
 
-The composer shows a compact `CC` control with the current policy, for example `7.2 / 30%`:
+The composer shows a compact `CC` control with the current policy, for example `7.2 / 30%`, or **Paused** while the master switch is off:
 
+- **Enable Context Curator** is on by default. Turn it off to stop starting new background reviews and applying offloads. A review already in progress may finish, and an offload it staged can apply after you re-enable the switch. The policy panel, activity view and `context_history` remain available; settings below stay editable and take effect when enabled again.
 - **Interaction accumulation trigger**: defaults to `7.2`, with stops at `4.8`, `7.2` and `9.6`.
 - **Capacity trigger**: defaults to `30%`, with stops at `20%`, `30%` and `50%`.
 - **Write long-term memory** is on by default. Turn it off to skip memory generation starting with the next review. T still checks the original journal and offloads complete steps. Custom profiles use an independent snapshot for reviews while writes are off.
 - **One-click update** at the bottom of the CC policy panel checks the published marketplace index for the newest stable version that is newer than the installed copy, accepts the running DSH version, and pins the same Git repository and package directory. It uses DSH's plugin manager to replace a profile copy installed from a pinned Git commit. Local links and branch installs show an unsupported notice instead. A small dot on CC marks an available update, and the update section has a refresh control.
 
-Changes are saved automatically. The **Context Curator** tab shows overview metrics, an occupancy trend, and curator activity. The trend's **Samples** control chooses 20, 50, 100, or all retained samples; the peak metric and the activity list are not limited by it. Diagnostic samples reset when the DSH host restarts.
+Changes, including the master switch, are saved automatically. The **Context Curator** tab shows overview metrics, an occupancy trend, and curator activity. The trend's **Samples** control chooses 20, 50, 100, or all retained samples; the peak metric and the activity list are not limited by it. Diagnostic samples reset when the DSH host restarts.
+
+### Upgrading to 0.6.0
+
+Version 0.6.0 adds the master **Enable Context Curator** switch to the CC policy panel. Turn it off to pause new background reviews and stop applying offloads; a review in progress may finish and can leave an offload that applies after you re-enable the switch. Settings remain editable while paused. Existing installations remain enabled, settings are preserved, and the previous static `enabled` setting is now live.
 
 ### Upgrading to 0.5.0
 

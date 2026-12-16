@@ -18,16 +18,20 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
 
   const en = {
     title: "Context Curator policy",
-    subtitle: "Tune review cadence, long-term memory and plugin updates.",
+    subtitle: "Pause background reviews, tune review cadence and long-term memory, and manage plugin updates.",
     triggerAria: "Open Context Curator policy",
+    triggerPaused: "Paused",
     exposureLabel: "Interaction accumulation trigger",
     exposureHelp: "Adds each request's context occupancy. A review starts when the total reaches this value. The default 7.2 is about 24 requests at 30% occupancy.",
     capacityLabel: "Capacity trigger",
     capacityHelp: "A review starts when context occupancy first reaches this percentage. Later watermarks rise by 10 percentage points.",
     helpAria: "Help: {label}",
     close: "Close",
+    enableLabel: "Enable Context Curator",
+    enableNote: "When off, no new background reviews start and no offloads are applied. A review already in progress can finish; its staged offload can apply after you turn this back on. Settings below are kept for when you re-enable.",
     memoryLabel: "Write long-term memory",
     memoryNote: "Turn off to skip new memory entries from the next review. Offloading, originals and existing memories stay available.",
+    memoryPaused: "Saved. It applies again when Context Curator is turned back on.",
     updateTitle: "Plugin update",
     updateCurrent: "Current {version}",
     updateChecking: "Checking for updates…",
@@ -97,16 +101,20 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
   };
   const zh = {
     title: "上下文管家策略",
-    subtitle: "调整审查节奏、长期记忆与插件更新。",
+    subtitle: "暂停后台审查，调整审查节奏、长期记忆与插件更新。",
     triggerAria: "打开上下文管家策略",
+    triggerPaused: "已暂停",
     exposureLabel: "交互积累触发点",
     exposureHelp: "按每次请求的上下文占用累加计算，达到该值时触发一次上下文审查。默认 7.2，约等于在 30% 占用下经过 24 次请求。",
     capacityLabel: "容量触发点",
     capacityHelp: "当前上下文占用首次达到该百分比时触发审查；后续水位按 10 个百分点递增。",
     helpAria: "帮助：{label}",
     close: "关闭",
+    enableLabel: "启用上下文管家",
+    enableNote: "关闭后不启动新的后台审查，也不应用卸载。已经开始的一次审查会完成；其暂存的卸载可能在重新开启后生效。下面的设置会保留，开启后生效。",
     memoryLabel: "写入长期记忆",
     memoryNote: "关闭后，从下次审查起跳过长期记忆写入。上下文照常卸载，原文和已有记忆仍可查。",
+    memoryPaused: "已保存。重新启用上下文管家后生效。",
     updateTitle: "插件更新",
     updateCurrent: "当前 {version}",
     updateChecking: "正在检查更新…",
@@ -208,6 +216,10 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
       outline-offset: 2px;
     }
     .dsh-context-curator-policy-trigger:disabled { cursor: default; opacity: .55; }
+    .dsh-context-curator-policy-trigger.is-paused .dsh-context-curator-policy-badge {
+      background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12));
+      color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8));
+    }
     .dsh-context-curator-policy-label { max-width: 108px; overflow: hidden; text-overflow: ellipsis; }
     .dsh-context-curator-policy-badge {
       box-sizing: border-box; display: grid; place-items: center; width: 18px; height: 18px; flex: none;
@@ -321,6 +333,15 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
       color: var(--dsw-alias-state-error-primary, #e5484d); font-size: 11px; line-height: 1.5;
     }
     .dsh-context-curator-policy-note { margin: 10px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 11px; line-height: 1.5; }
+
+    /* Master switch */
+    .dsh-context-curator-master {
+      display: flex; align-items: flex-start; gap: 12px; margin: 0 0 16px; padding-bottom: 16px;
+      border-bottom: 0.5px solid var(--dsw-alias-border-l2, rgba(127,127,127,.28));
+    }
+    .dsh-context-curator-master-copy { flex: 1; min-width: 0; }
+    .dsh-context-curator-master-title { display: block; font-size: 12px; font-weight: 600; line-height: 18px; }
+    .dsh-context-curator-master-note { margin: 4px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 11px; line-height: 1.5; }
 
     /* Long-term memory */
     .dsh-context-curator-memory {
@@ -577,6 +598,7 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     const exposure = Number(value.exposureThreshold);
     const capacity = Number(value.capacityTriggerPercent);
     return {
+      enabled: value.enabled !== false,
       exposure: Number.isFinite(exposure) && exposure > 0 ? exposure : DEFAULT_EXPOSURE,
       capacity: Number.isInteger(capacity) && capacity >= 1 && capacity <= 99 ? capacity : DEFAULT_CAPACITY,
     };
@@ -974,6 +996,8 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     const getSnapshot = React.useCallback(() => policyForm.getSnapshot(), [policyForm]);
     const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
     const savedValues = valueOf(snapshot);
+    const [savingEnabled, setSavingEnabled] = React.useState(false);
+    const [masterError, setMasterError] = React.useState("");
     const [savingMemory, setSavingMemory] = React.useState(false);
     const [open, setOpen] = React.useState(false);
     const [draft, setDraft] = React.useState({ exposure: String(savedValues.exposure), capacity: String(savedValues.capacity) });
@@ -985,6 +1009,7 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     const [updating, setUpdating] = React.useState(false);
     const [updateResult, setUpdateResult] = React.useState(null);
     const idPrefix = React.useId();
+    const enabledNoteId = `${idPrefix}-enabled-note`;
     const exposureHelpId = `${idPrefix}-exposure-help`;
     const capacityHelpId = `${idPrefix}-capacity-help`;
     const memoryNoteId = `${idPrefix}-memory-note`;
@@ -1074,6 +1099,7 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
 
     const saveValues = React.useCallback(async candidate => {
       if (!snapshot.writable) return;
+      setMasterError("");
       const exposure = Number(String(candidate.exposure).trim());
       const capacity = Number(String(candidate.capacity).trim());
       if (!Number.isFinite(exposure) || exposure <= 0) {
@@ -1102,6 +1128,7 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
       if (!snapshot.writable || savingMemory) return;
       setSavingMemory(true);
       setError("");
+      setMasterError("");
       try {
         const accepted = await policyForm.mutate([{ op: "set", path: ["writeLongTermMemory"], value: next }]);
         if (!accepted) setError(t("saveFailed"));
@@ -1112,12 +1139,28 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
       }
     }, [policyForm, savingMemory, snapshot.writable, t]);
 
+    const toggleEnabled = React.useCallback(async next => {
+      if (!snapshot.writable || savingEnabled) return;
+      setSavingEnabled(true);
+      setError("");
+      setMasterError("");
+      try {
+        const accepted = await policyForm.mutate([{ op: "set", path: ["enabled"], value: next }]);
+        if (!accepted) setMasterError(t("saveFailed"));
+      } catch (_failure) {
+        setMasterError(t("saveFailed"));
+      } finally {
+        setSavingEnabled(false);
+      }
+    }, [policyForm, savingEnabled, snapshot.writable, t]);
+
     const close = React.useCallback((returnFocus = false) => {
       if (dirty) void saveValues(draftRef.current);
       setDirty(false);
       setOpen(false);
       setHelp("");
       setError("");
+      setMasterError("");
       if (returnFocus) requestAnimationFrame(() => triggerRef.current?.focus());
     }, [dirty, saveValues]);
 
@@ -1128,6 +1171,7 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
       setDraft(next);
       setDirty(false);
       setError("");
+      setMasterError("");
       setHelp("");
       setPosition(measure());
       setOpen(true);
@@ -1161,7 +1205,8 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
 
     React.useEffect(() => {
       if (!open) return;
-      const first = panelRef.current?.querySelector(".dsh-context-curator-policy-slider");
+      const first = panelRef.current?.querySelector(".dsh-context-curator-master .dsh-context-curator-switch:not(:disabled)")
+        ?? panelRef.current?.querySelector(".dsh-context-curator-policy-close");
       first?.focus();
     }, [open]);
 
@@ -1225,6 +1270,22 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
             type: "button", className: "dsh-context-curator-policy-close", "aria-label": t("close"),
             onClick: () => close(true),
           }, React.createElement(CloseIcon))),
+        React.createElement("div", { className: "dsh-context-curator-master" },
+          React.createElement("div", { className: "dsh-context-curator-master-copy" },
+            React.createElement("span", { className: "dsh-context-curator-master-title" }, t("enableLabel")),
+            React.createElement("p", { id: enabledNoteId, className: "dsh-context-curator-master-note" }, t("enableNote")),
+            masterError ? React.createElement("p", { className: "dsh-context-curator-policy-error", role: "alert" }, masterError) : null),
+          React.createElement("button", {
+            type: "button",
+            role: "switch",
+            className: "dsh-context-curator-switch",
+            "aria-checked": savedValues.enabled,
+            "aria-busy": savingEnabled,
+            "aria-label": t("enableLabel"),
+            "aria-describedby": enabledNoteId,
+            disabled: !snapshot.writable,
+            onClick: () => { void toggleEnabled(!savedValues.enabled); },
+          }, React.createElement("span", { className: "dsh-context-curator-switch-thumb", "aria-hidden": "true" }))),
         React.createElement("div", { className: "dsh-context-curator-policy-field" },
           React.createElement("div", { className: "dsh-context-curator-policy-label-row" },
             React.createElement("span", { className: "dsh-context-curator-policy-field-label" }, t("exposureLabel")),
@@ -1292,15 +1353,17 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
         React.createElement("div", { className: "dsh-context-curator-memory" },
           React.createElement("div", { className: "dsh-context-curator-memory-copy" },
             React.createElement("span", { className: "dsh-context-curator-memory-title" }, t("memoryLabel")),
-            React.createElement("p", { id: memoryNoteId, className: "dsh-context-curator-memory-note" }, t("memoryNote"))),
+            React.createElement("p", { id: memoryNoteId, className: "dsh-context-curator-memory-note" },
+              t(savedValues.enabled ? "memoryNote" : "memoryPaused"))),
           React.createElement("button", {
             type: "button",
             role: "switch",
             className: "dsh-context-curator-switch",
             "aria-checked": snapshot.value?.writeLongTermMemory !== false,
+            "aria-busy": savingMemory,
             "aria-label": t("memoryLabel"),
             "aria-describedby": memoryNoteId,
-            disabled: !snapshot.writable || savingMemory,
+            disabled: !snapshot.writable,
             onClick: () => { void toggleMemory(snapshot.value?.writeLongTermMemory === false); },
           }, React.createElement("span", { className: "dsh-context-curator-switch-thumb", "aria-hidden": "true" }))),
         !snapshot.writable
@@ -1313,16 +1376,17 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
 
     const updateAvailable = update.status === "ready" && update.updatable === true;
     const updateBadge = updateAvailable ? t("updateAvailableBadge", { version: update.latest.version }) : "";
-    const triggerTitle = `${t("exposureLabel")}: ${savedValues.exposure} · ${t("capacityLabel")}: ${savedValues.capacity}%`
+    const pausedLabel = savedValues.enabled ? "" : t("triggerPaused");
+    const triggerTitle = `${pausedLabel ? `${pausedLabel} · ` : ""}${t("exposureLabel")}: ${savedValues.exposure} · ${t("capacityLabel")}: ${savedValues.capacity}%`
       + (updateBadge ? ` · ${updateBadge}` : "");
 
     return React.createElement(React.Fragment, null,
       React.createElement("button", {
         ref: triggerRef,
         type: "button",
-        className: "dsh-context-curator-policy-trigger",
+        className: `dsh-context-curator-policy-trigger${savedValues.enabled ? "" : " is-paused"}`,
         title: triggerTitle,
-        "aria-label": updateBadge ? `${t("triggerAria")} · ${updateBadge}` : t("triggerAria"),
+        "aria-label": `${t("triggerAria")}${pausedLabel ? ` · ${pausedLabel}` : ""}${updateBadge ? ` · ${updateBadge}` : ""}`,
         "aria-haspopup": "dialog",
         "aria-expanded": open,
         disabled: locked || snapshot.status !== "ready",
@@ -1330,7 +1394,8 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
         onClick: open ? () => close(true) : openPanel,
       },
         React.createElement("span", { className: "dsh-context-curator-policy-badge", "aria-hidden": "true" }, "CC"),
-        React.createElement("span", { className: "dsh-context-curator-policy-label" }, `${savedValues.exposure} / ${savedValues.capacity}%`),
+        React.createElement("span", { className: "dsh-context-curator-policy-label" },
+          savedValues.enabled ? `${savedValues.exposure} / ${savedValues.capacity}%` : t("triggerPaused")),
         updateAvailable ? React.createElement("span", { className: "dsh-context-curator-policy-update-dot", "aria-hidden": "true" }) : null),
       panel);
   }

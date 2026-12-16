@@ -1,6 +1,6 @@
 {
   "name": "dsh-without-waiting-for-compaction",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Context Curator for DeepSeek Harness reviews snapshots in the background and offloads complete steps or earlier exchanges.",
   "keywords": [
     "deepseek-harness",

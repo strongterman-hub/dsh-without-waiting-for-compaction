@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
 
-const clientSource = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+const clientSource = readFileSync(new URL('../client.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 function loadClient(options = {}) {
   let registration
@@ -123,4 +123,24 @@ test('client update check uses the workspace route and can ask the plugin manage
   assert.equal(calls[1][2], '0.4.0')
   assert.equal(calls[1][3].spec, state.latest.spec)
   assert.equal(calls[1][3].requestId, 'request-1')
+})
+
+test('the policy panel exposes the live master switch and a paused trigger', () => {
+  assert.match(clientSource, /enabled: value\.enabled !== false/)
+  assert.match(clientSource, /path: \["enabled"\]/)
+  assert.match(clientSource, /enableLabel: "Enable Context Curator"/)
+  assert.match(clientSource, /enableLabel: "启用上下文管家"/)
+  assert.match(clientSource, /className: "dsh-context-curator-master"/)
+  assert.match(clientSource, /"aria-checked": savedValues\.enabled/)
+  assert.match(clientSource, /"aria-busy": savingEnabled/)
+  assert.match(clientSource, /"aria-busy": savingMemory/)
+  assert.match(clientSource, /const \[masterError, setMasterError\] = React\.useState\(""\)/)
+  assert.doesNotMatch(clientSource, /disabled: !snapshot\.writable \|\| savingEnabled/)
+  assert.doesNotMatch(clientSource, /disabled: !snapshot\.writable \|\| savingMemory/)
+  assert.doesNotMatch(clientSource, /disabled: !snapshot\.writable \|\| !savedValues\.enabled/)
+  assert.match(clientSource, /memoryPaused: "已保存。重新启用上下文管家后生效。"/)
+  assert.match(clientSource, /triggerPaused: "已暂停"/)
+  assert.match(clientSource, /savedValues\.enabled \? .*is-paused/)
+  assert.match(clientSource, /querySelector\("\.dsh-context-curator-master \.dsh-context-curator-switch:not\(:disabled\)"\)/)
+  assert.match(clientSource, /querySelector\("\.dsh-context-curator-policy-close"\)/)
 })
