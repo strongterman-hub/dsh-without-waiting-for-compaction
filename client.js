@@ -18,7 +18,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
 
   const en = {
     title: "Context Curator policy",
-    subtitle: "Pause background reviews, tune review cadence and long-term memory, and manage plugin updates.",
     triggerAria: "Open Context Curator policy",
     triggerPaused: "Paused",
     exposureLabel: "Interaction accumulation trigger",
@@ -28,7 +27,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     helpAria: "Help: {label}",
     close: "Close",
     enableLabel: "Enable Context Curator",
-    enableNote: "When off, no new background reviews start and no offloads are applied. A review already in progress can finish; its staged offload can apply after you turn this back on. Settings below are kept for when you re-enable.",
     memoryLabel: "Write long-term memory",
     memoryNote: "Turn off to skip new memory entries from the next review. Offloading, originals and existing memories stay available.",
     memoryPaused: "Saved. It applies again when Context Curator is turned back on.",
@@ -101,7 +99,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
   };
   const zh = {
     title: "上下文管家策略",
-    subtitle: "暂停后台审查，调整审查节奏、长期记忆与插件更新。",
     triggerAria: "打开上下文管家策略",
     triggerPaused: "已暂停",
     exposureLabel: "交互积累触发点",
@@ -111,7 +108,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     helpAria: "帮助：{label}",
     close: "关闭",
     enableLabel: "启用上下文管家",
-    enableNote: "关闭后不启动新的后台审查，也不应用卸载。已经开始的一次审查会完成；其暂存的卸载可能在重新开启后生效。下面的设置会保留，开启后生效。",
     memoryLabel: "写入长期记忆",
     memoryNote: "关闭后，从下次审查起跳过长期记忆写入。上下文照常卸载，原文和已有记忆仍可查。",
     memoryPaused: "已保存。重新启用上下文管家后生效。",
@@ -247,7 +243,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     .dsh-context-curator-policy-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 16px; }
     .dsh-context-curator-policy-head-copy { min-width: 0; flex: 1; }
     .dsh-context-curator-policy-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; letter-spacing: -0.01em; }
-    .dsh-context-curator-policy-subtitle { margin: 3px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 12px; line-height: 1.45; }
     .dsh-context-curator-policy-close {
       box-sizing: border-box; flex: none; display: grid; place-items: center; width: 28px; height: 28px;
       padding: 0; border: 0; border-radius: var(--dsw-radius-sm, 8px); background: transparent;
@@ -341,7 +336,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     }
     .dsh-context-curator-master-copy { flex: 1; min-width: 0; }
     .dsh-context-curator-master-title { display: block; font-size: 12px; font-weight: 600; line-height: 18px; }
-    .dsh-context-curator-master-note { margin: 4px 0 0; color: var(--dsw-alias-label-secondary, rgba(80,80,80,.8)); font-size: 11px; line-height: 1.5; }
 
     /* Long-term memory */
     .dsh-context-curator-memory {
@@ -1009,7 +1003,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
     const [updating, setUpdating] = React.useState(false);
     const [updateResult, setUpdateResult] = React.useState(null);
     const idPrefix = React.useId();
-    const enabledNoteId = `${idPrefix}-enabled-note`;
     const exposureHelpId = `${idPrefix}-exposure-help`;
     const capacityHelpId = `${idPrefix}-capacity-help`;
     const memoryNoteId = `${idPrefix}-memory-note`;
@@ -1264,8 +1257,7 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
         React.createElement("div", { className: "dsh-context-curator-policy-head" },
           React.createElement(CuratorMark),
           React.createElement("div", { className: "dsh-context-curator-policy-head-copy" },
-            React.createElement("h2", { className: "dsh-context-curator-policy-title" }, t("title")),
-            React.createElement("p", { className: "dsh-context-curator-policy-subtitle" }, t("subtitle"))),
+            React.createElement("h2", { className: "dsh-context-curator-policy-title" }, t("title"))),
           React.createElement("button", {
             type: "button", className: "dsh-context-curator-policy-close", "aria-label": t("close"),
             onClick: () => close(true),
@@ -1273,7 +1265,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
         React.createElement("div", { className: "dsh-context-curator-master" },
           React.createElement("div", { className: "dsh-context-curator-master-copy" },
             React.createElement("span", { className: "dsh-context-curator-master-title" }, t("enableLabel")),
-            React.createElement("p", { id: enabledNoteId, className: "dsh-context-curator-master-note" }, t("enableNote")),
             masterError ? React.createElement("p", { className: "dsh-context-curator-policy-error", role: "alert" }, masterError) : null),
           React.createElement("button", {
             type: "button",
@@ -1282,7 +1273,6 @@ window.__ModuleLoader__.load({id:`dsh-without-waiting-for-compaction`,factory:re
             "aria-checked": savedValues.enabled,
             "aria-busy": savingEnabled,
             "aria-label": t("enableLabel"),
-            "aria-describedby": enabledNoteId,
             disabled: !snapshot.writable,
             onClick: () => { void toggleEnabled(!savedValues.enabled); },
           }, React.createElement("span", { className: "dsh-context-curator-switch-thumb", "aria-hidden": "true" }))),

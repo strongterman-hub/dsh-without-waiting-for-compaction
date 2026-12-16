@@ -48,6 +48,10 @@ The composer shows a compact `CC` control with the current policy, for example `
 
 Changes, including the master switch, are saved automatically. The **Context Curator** tab shows overview metrics, an occupancy trend, and curator activity. The trend's **Samples** control chooses 20, 50, 100, or all retained samples; the peak metric and the activity list are not limited by it. Diagnostic samples reset when the DSH host restarts.
 
+### Upgrading to 0.6.1
+
+Version 0.6.1 removes the CC policy subtitle and the explanatory note under the **Enable Context Curator** master switch. The switch behavior is unchanged. No configuration changes are required.
+
 ### Upgrading to 0.6.0
 
 Version 0.6.0 adds the master **Enable Context Curator** switch to the CC policy panel. Turn it off to pause new background reviews and stop applying offloads; a review in progress may finish and can leave an offload that applies after you re-enable the switch. Settings remain editable while paused. Existing installations remain enabled, settings are preserved, and the previous static `enabled` setting is now live.
